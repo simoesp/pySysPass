@@ -30,10 +30,14 @@ python -m app.backup_key status            # report keyring state; exit 1 if unu
 python -m app.backup_key rotate --key-id v2  # new current key, old keys retained
 ```
 
-**Key rotation.** Historical backups remain readable only while their key
-version stays in the keyring. Never delete a version while a backup encrypted
-under it still exists (see `docs/adr/0013`). Keep an independent recovery copy
-of the keyring: losing it makes every encrypted backup unrecoverable.
+**Key rotation.** Rotation is a documented procedure, not an automatic
+eviction: `rotate` adds a new current version and retains every older one, so
+historical backups remain readable only while their key version stays in the
+keyring. Never delete a version while a backup encrypted under it still
+exists, and keep an independent recovery copy of the keyring — losing it makes
+every encrypted backup unrecoverable. Full procedure (prerequisites,
+verification, compromised-key handling, retirement):
+[runbooks/backup-key-rotation.md](runbooks/backup-key-rotation.md).
 
 **Restoration is transparent.** Encrypted archives decrypt during restore, so
 the path-traversal and symlink defenses validate authenticated plaintext; a
