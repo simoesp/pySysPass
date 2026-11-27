@@ -4,6 +4,8 @@
 
 **Status:** Accepted
 
+**Supersedes:** ADR-0010 (archive/0010-revised.md), ADR-0010 (archive/0010-revised-reconciled.md)
+
 ## Context
 
 pySysPass must support non-interactive integrations (CI/CD, Ansible, monitoring, backup automation) while maintaining strict authorization boundaries. This ADR establishes a hybrid model with dedicated service identities, scoped service tokens, and encrypted service vault contexts.

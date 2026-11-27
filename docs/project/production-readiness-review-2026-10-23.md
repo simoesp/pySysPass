@@ -1,5 +1,7 @@
 # Production readiness review — 2026-10-23
 
+> **Historical:** written 2026-10-23; may not reflect current state. This record is never updated in place; a newer document supersedes it.
+
 **Verdict: not ready for production password storage.** The application builds and has useful regression coverage, but deployment, recovery, session security, and PHP write compatibility have release-blocking gaps. Keep the README production warning.
 
 Reviewed revision: `ccfa503`. This was an assessment; no application code, schema, encrypted values, or deployment configuration was changed. Tests used isolated SQLite fixtures and a disposable MySQL 8 container, not an existing sysPass database.
