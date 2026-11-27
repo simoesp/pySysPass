@@ -54,3 +54,4 @@ This directory organizes the project documentation by topic so the main reposito
 - The repository root is intentionally kept minimal. Reader-facing project documentation lives in this `docs/` tree, with `README.md` serving as the main entry point.
 
 - [Backup and offline recovery](backup-recovery.md)
+- [runbooks/backup-key-rotation.md](runbooks/backup-key-rotation.md): routine rotation of the AES-256-GCM backup encryption keyring with historical-backup recovery guarantees (ADR-0013 §8)

@@ -49,6 +49,11 @@ Evidence for each item: `docs/project/production-readiness-review-2026-10-23.md`
   Copying still returns the text, as in PHP. New runtime dependency: Pillow.
 
 ### Added
+- `docs/runbooks/backup-key-rotation.md`: documented procedure for rotating
+  the AES-256-GCM backup encryption keyring (ADR-0013 §8/§9) — prerequisites,
+  verification that pre-rotation archives stay restorable via retained key
+  versions, independent recovery copies, compromised-key re-encryption, and
+  manual key retirement.
 - `/health/ready` readiness checks (configuration, database, schema, storage).
 - `python -m app.rotate_master_password`: offline, transactional master
   password change with a pre-change backup and PHP semantics.
