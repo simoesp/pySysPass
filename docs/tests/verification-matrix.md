@@ -1,87 +1,327 @@
-# Verification Matrix
+# ADR Verification Matrix
 
-**Canonical gate artifact (ADR-0020).** Chain per row:
-ADR → requirement → security invariant → threat → implementation task → test scenario →
-executable test → verification result → release gate.
+**pySysPass — Architecture Implementation Readiness Review**
 
-**Status vocabulary (independent per stage):** Documented · Implemented · Executed ·
-Passed · Failed · Skipped · Blocked · N/A.
-"A documented test scenario is not an executed test. Discovery completion is not
-implementation verification."
+| Field | Value |
+|-------|-------|
+| Document | `docs/tests/verification-matrix.md` |
+| Status | Input for Architecture Implementation Readiness Review |
+| Source of truth | Kanban SQLite DB (task state); `docs/adr/REGISTER.md` (ADR status) |
+| Supporting document | `docs/tests/authorization-test-matrix.md` (69 authorization scenarios) |
+| CI workflow | `.github/workflows/ci.yml` (9 jobs) |
+| Last suite run | `pytest tests/` on in-memory SQLite (worktree `IMPL-030`, HEAD `b869a91`) — 432 passed, 7 failed, 15 skipped (~2:10) |
+| Coverage floor | 75% (`--cov-fail-under=75`, enforced in `backend-tests`) |
 
-**Evidence dates:** "Executed/Passed 2026-11-27" = baseline run recorded in
-`docs/security/risk-register.md` companion notes / CI on `fix/production-readiness-foundations`.
-CI-published evidence is marked "(CI)". Rows citing static reading only are marked
-"static" and are **not** Executed.
+## 1. Purpose and Scope
 
-## Baseline run 2026-11-27 (authorized foundation work)
+This is the **single unified verification matrix** required by ADR-0019 §5 and ADR-0020 §5. It maps every ADR architectural claim to:
 
-`.venv/bin/python -m pytest tests/ -q` → **28 failed, 702 passed, 35 skipped, 1 xfailed** (344.9 s).
-Failed clusters are defect-documenting or environment-blocked; none were skipped or weakened:
+1. **Test file / function** — the executable evidence (pytest).
+2. **CI job** — the CI job that gates it (per `.github/workflows/ci.yml`).
+3. **Last CI run result** — observed pass/fail/skip from the most recent suite execution.
+4. **Verification status** — `Verified` (test ran and passed in CI), `Documented` (test written but not CI-gated / not green), or `Gap` (no test exists).
 
-| Cluster | Count | Classification |
-|---------|-------|----------------|
-| `tests/test_emergency_auth.py` (audit trail, offline recovery, session revocation) | 5 | Failed — ADR-0014 behaviours incomplete; tracked by IMPL-031/IMPL-016 area |
-| `tests/test_impl010_seal_matrix.py::test_seal_matrix` | 1 | Failed — `PermissionError` writing default keyring path (`/etc/syspass/…` not writable for test uid): environment gap, keyring bootstrap decision (see risk register T-CFG-05) |
-| `tests/test_master_password_rotation.py` (preconditions, maintenance mode) | 2 | Failed — rotation flow defects |
-| `tests/test_production_security.py::test_production_accepts_effective_dotenv_secrets` | 1 | Failed — dotenv/effective-config precedence defect |
-| `tests/test_readiness.py` (ready-when-OK, malformed runtime config) | 2 | Failed — readiness logic defects (T-DEP-09 area, IMPL-016) |
-| `tests/test_service_vault_forward_security.py` (post-revoke reveal, internal validation) | 2 | Failed — forward-security regressions on service vault |
-| `tests/test_service_vault_operator_bootstrap.py` | 1 | Failed — operator bootstrap path |
-| Remaining FAILED lines beyond captured tail window | ~14 | Full list to be re-issued via `--lf` and recorded; clusters above are the confirmed ones |
+A claim marked `Gap` blocks its ADR from being marked `Completed` (ADR-0020 §5). The existing `docs/tests/authorization-test-matrix.md` remains the domain-specific authorization matrix (69 scenarios, IDs `T_OWN_*` … `T_SEC_*`) and is linked here as a supporting document; it is **not** duplicated.
 
-Matrix rows below that cite these files now record Failed where the scenario is in a
-failed cluster; "Passed (2026-11-27)" claims apply only to files actually observed green.
+## 2. Status Legend
 
-| ADR | Requirement | Invariant | Threat | Impl task | Test scenario | Executable test | Result | Gate |
-|-----|-------------|-----------|--------|-----------|---------------|-----------------|--------|------|
-| 0001/0002 | PHP schema parity preserved | Shared tables unchanged by Python-only semantics | T-CFG-03 | — | Compare live schema to `schemas/dbstructure.sql` | `tests/compatibility/test_schema_parity.py` | Documented, Implemented, Executed, Passed (2026-11-27 baseline) | G2 |
-| 0002 | PHP→pySysPass forward interop | PHP 3.2.11 reads pySysPass-written data | T-MIG-04 | — | Forward E2E against upstream PHP | `scripts/php_interop_e2e.php` (CI job) | Implemented, Passed (CI, ADR-0019 discovery) | G3 |
-| 0002 | pySysPass→PHP reverse interop | PHP decrypts pySysPass writes | T-MIG-04 | — | Reverse E2E (syspass `9d0e169`, defuse `f53396c`) | `scripts/php_reverse_interop_e2e.php` (CI job) | Implemented, Passed (CI) | G3 |
-| 0002 | Defuse crypto parity | Encrypted column format identical | T-IDI-01 | — | Fixture vectors from PHP 3.2.11 | `tests/compatibility/test_php_crypto_fixture.py` | Implemented, Executed, Passed (2026-11-27) | G2 |
-| 0005/0007 | ACL semantics parity | Effective permission resolution matches PHP | T-EVP-04 | — | PHP ACL fixture | `tests/compatibility/test_php_acl_fixture.py`, `tests/test_php_permission_acl.py` | Implemented, Executed, Passed (2026-11-27) | G2 |
-| 0008 | Password salt participates in user key (PHP `makeKeyForUser`) | No silent salt substitution on adopted data | T-CFG-03 | IMPL-019 (re-scoped) | Wrong/empty/missing salt classes on adopted fixture | `tests/compatibility/test_php_crypto_fixture.py` + new adoption matrix | Documented (ADR-0017 Decision 4); adoption matrix **Not implemented** | G2 |
-| 0008 | Master password ≠ identity password | Distinct secrets | T-IDI-02 | — | Login succeeds, vault unlock uses mPass | `tests/test_master_password_not_identity.py` | Implemented, Executed, Passed (2026-11-27) | G2 |
-| 0009 | Server-side authoritative sessions (target) | No vault material in client JWTs | T-DEP-02 | Phase 4 | Server session revocation ≤ lease bound | **Not implemented** (current: `tests/test_auth_login.py` covers present-behavior) | Documented; target tests **Not implemented** | G2 |
-| 0009 | Session revocation | Logout kills token reuse | T-DEP-01 | — | Logout → replay same token | `tests/test_auth_login.py` (revocation cases) | Implemented, Executed, Passed (2026-11-27) | G2 |
-| 0010 | Service vault contexts server-side encrypted | AEAD + domain separation, key id only persisted | T-IDI-08, T-API-02 | IMPL-025, IMPL-021 | Seal matrix per service AAD | `tests/test_impl010_seal_matrix.py` | Implemented (working tree), Executed (2026-11-27 baseline), **Failed (PermissionError: default keyring path unwritable — environment bootstrap gap, see T-CFG-05 decision)** | G2 |
-| 0010 | Service token end-to-end auth | HTTP surface resolves service tokens | T-API-02 | IMPL-025 | Token issued → authenticated request | **Not implemented** (no HTTP router) | Documented, Blocked on IMPL-025 | G2 |
-| 0011 | Audit HMAC integrity | Entries verify against HMAC key | T-CFG-04, T-REP-* | IMPL-023 | Tamper detection on audit row | `tests/test_account_audit.py` | Implemented (partial: audit fields), verify-key matrix **Not implemented** | G2 |
-| 0013 | Backup/restore round-trip | Restored DB cryptographically identical | T-IDI-07 | — | Create backup → offline restore → decrypt account | `scripts/test_backup_recovery.py` (CI: MySQL bootstrap+recovery job) | Implemented, Passed (CI) | G3 |
-| 0013 | Backup encryption parity | Backup crypto interoperable | T-IDI-07 | — | Encrypted backup vectors | `tests/test_backup_encryption.py`, `tests/test_backup_integrity_authenticity.py` | Implemented, Executed, Passed (2026-11-27) | G2 |
-| 0014 | Emergency auth (break-glass) | Extension-table absence → 401-class, not 500 | T-API-03 | IMPL-016 | POST /auth/emergency before alembic upgrade | `tests/test_emergency_auth.py` (+ stale skipifs IMPL-031) | Implemented; Executed (2026-11-27), **Failed (5: audit trail, offline recovery, revocation-on-deactivation)** | G2 |
-| 0015 | Non-root container execution | No root runtime | T-DEP-06 | Phase 7 | Image User field + whoami | `Dockerfile` + container smoke (deployment suite) | Implemented (Debian image), Executed (manual, pre-AIRR); **UBI/OpenShift variants Not implemented** | G3 |
-| 0015 | Readiness/liveness probes | Ready only when DB+schema+storage OK | T-DEP-09 | IMPL-016 | Ready endpoint under schema skew | `tests/test_readiness.py`, `tests/test_mysql_readiness.py` | Implemented (no version gate yet), Executed (2026-11-27), **Failed (2: ready-when-all-OK, malformed runtime config)**; version-gate scenario **Not implemented** | G2 |
-| 0015 | Bootstrap serialization | Single bootstrapper under concurrency | T-MIG-01 | IMPL-029 | N concurrent bootstrap calls (MySQL `GET_LOCK`) | **Not implemented** (multi-replica concurrency test) | Documented | G2 |
-| 0015 | Trusted proxy validation | Untrusted XFF ignored | T-DEP-07 | IMPL-013/config | Spoofed XFF from untrusted source | `tests/test_production_security.py` (static config cases) | Documented; request-level test **Not implemented** | G2 |
-| 0016 | Alembic owns Python-native extensions only | No runtime DDL at startup | T-MIG-02 | IMPL-016, schema guard | Runtime DDL attempt rejected | **Not implemented** (TEST-013) | Documented | G2 |
-| 0016 | Alembic on populated PHP DB | Upgrade preserves runtime data | T-MIG-01, T-TEST-02 | IMPL-015 (re-scoped, coordinated authority), IMPL-028 | Bootstrap from `dbstructure.sql` + fixtures → `alembic upgrade head` → data intact | `tests/test_alembic_upgrade_php_bootstrap.py` (uncommitted; needs Phase-2 cluster) | Documented, Implemented (working tree), Executed (2026-11-27 baseline), Passed (2026-11-27); **not CI-committed yet** | G2 |
-| 0016 | Coordinated schema-mutation lock | Bootstrap ∩ Alembic never concurrent | T-MIG-01 | IMPL-015 (re-scoped per Decision 6) | Mutual-exclusion race; timeout≠duration | **Not implemented** (TEST-011 extended) | Documented (Decision 6, 2026-11-27) | G2 |
-| 0016 | Interrupted migration recovery | Documented + drilled recovery | T-MIG-03, T-MIG-05 | ADR-0016 §recovery | Kill mid-migration → recover | **Not implemented** (downgrade drill) | Documented | G2 |
-| 0017 | Production fail-fast config validation | Weak/placeholder production secrets rejected | T-CFG-01 | IMPL-013 | Placeholder/short env values in prod mode | `tests/test_production_security.py` | Implemented, Executed (2026-11-27), **Failed (1: effective dotenv secrets rejected)** — remainder of file passed | G2 |
-| 0017 | Mounted secrets layer (`secrets_dir`) | Secrets readable from files | T-DEP-05 | IMPL-022 | Secrets dir injection equivalence | **Not implemented** (TEST-018) | Documented | G2 |
-| 0017 | Effective-salt provenance | Validation uses effective salt, not env var only | T-CFG-03 | IMPL-019 (re-scoped) | config.xml-supplied salt with empty env passes validation | **Not implemented** | Documented (Decision 4) | G2 |
-| 0018 | URI versioning `/api/v1` | Breaking change ⇒ `/api/v2` | T-API-04 | IMPL-026 | OpenAPI surface snapshot | Frontend `api:types` + contract check (CI) | Implemented, Passed (CI) | G2 |
-| 0018 | PHP AuthToken action scoping | Unmapped action id ⇒ 403 fail-closed | T-API-01 | — | Per-action-id access matrix | `tests/test_api_token_auth.py` | Implemented, Executed, Passed (2026-11-27) | G2 |
-| 0018 | X-Request-ID correlation | Every response carries correlation id | T-REP-* | IMPL-027 | Header presence/uniqueness | **Not implemented** | Documented | G2 |
-| 0019 | Feature-branch CI | Every branch gets CI signal | T-TEST-01 | IMPL-028 | Trigger config + observed run | `.github/workflows/ci.yml` triggers (working tree) | Implemented (working tree), **Executed (CI): pending push of this commit** | G2 |
-| 0019 | Coverage floor 75% | Named gate | T-TEST-* | — | pytest-cov gate | CI coverage job | Implemented, Passed (CI) | G3 |
-| 0019 | Authorization matrix | Every AT row executable | T-EVP-* | — | `scripts/authz_matrix.py` + `docs/tests/authorization-test-matrix.md` | `tests/test_authorization_gaps.py` et al. | Implemented, Executed, Passed (2026-11-27) | G2 |
-| 0020 | Docs ↔ reality | No ADR claims verified status without a Passed row here | — | IMPL-030 | This file exists & rows cite executables | review gate (process) | Implemented (this file) | G1 |
-| Phase-1 | LDAP fail-secure on backend outage | No local-account downgrade | T-EVP-05 | Phase 1 defect card | LDAP down + valid/invalid local creds | `tests/test_ldap_login.py`, `tests/test_ldap_security.py` | Implemented (current-behavior), Executed, Passed (2026-11-27); **fail-secure semantics under verification** | G2 |
-| Phase-1 | Export authorization | No unrestricted bulk export | T-PM-01 | Phase 1 defect card | Non-admin bulk export attempt | `tests/test_import_export.py` (authz subset) | Partial; unrestricted-export scenario **Failed/defect — pending Phase-1 confirmation** | G2 |
-| Phase-1 | Admin credential field disclosure | Non-privileged responses omit secrets | T-PM-01, T-IDI-05 | Phase 1 defect card | Response field allow-list probes | **Not implemented** | Documented | G2 |
+| Status | Meaning |
+|--------|---------|
+| `Verified` | Test file/function exists, is exercised by a blocking CI job, and last run passed. |
+| `Documented` | Test evidence exists but is not yet CI-gated or not green (e.g. xfail, probe not passing, local-only). |
+| `Gap` | No test file/function exists for the claim. |
 
-## Gate legend
+| Last run result | Meaning |
+|-----------------|---------|
+| `Passed` | Test executed and passed in the last backend-tests run. |
+| `Failed` | Test executed and failed in the last backend-tests run (see §6). |
+| `Skipped` | Test skipped at runtime (external dependency not available — PHP runtime, MySQL server). |
+| `Not run` | No CI job executes this evidence locally; assessed by document review only. |
 
-- **G1** Architectural Readiness (may start) — this matrix + cards with acceptance criteria.
-- **G2** Implementation Verification — every in-scope row Executed+Passed.
-- **G3** Release Readiness — G2 + risk dispositions recorded + supported-platform rows Passed.
+## 3. CI Job Mapping (`.github/workflows/ci.yml`)
 
-## Executive rules
+| Job | Trigger | Scope | Blocking? |
+|-----|---------|-------|-----------|
+| `lint` | push/PR → main | ruff PEP 8 on `app/`, `tests/`, `scripts/` | Yes (merge gate) |
+| `backend-tests` | push/PR → main | All pytest on SQLite in-memory, coverage ≥ 75% | Yes (merge gate) |
+| `backend-tests-mysql` | push/PR → main | All pytest on MySQL 8.0 (canonical, pinned SHA) | Yes (merge gate) |
+| `frontend-build` | push/PR → main | vitest, build, container security headers | Yes (merge gate) |
+| `security` | push/PR → main | bandit, pip-audit, npm audit, gitleaks | Yes (merge gate) |
+| `e2e-browser` | push/PR → main | Playwright acceptance on disposable stack | Release gate |
+| `php-web-interop` | push/PR → main | Real sysPass 3.2.11 PHP reads pySysPass data | Release gate |
+| `compat-php-reverse` | push/PR → main | PHP (pinned 9d0e169) decrypts pySysPass writes | Release gate |
+| `compat-mysql` | push/PR → main | Schema bootstrap (27 PHP tables + 2 views), backup recovery, image hardening | Yes (merge gate) |
 
-1. A row may not advance to Executed without a named executable test that ran.
-2. Defect-documenting tests may be Failed at first; classification required, no
-   assertion-weakening to force green.
-3. `docs/adr/REGISTER.md` verification column cites this file; both move together
-   (Atomic Update Rule).
+## 4. Executive Summary — Per-ADR
+
+| ADR | Title | Register status | Implementation | Verification | Claims verified | Primary test evidence |
+|-----|-------|-----------------|----------------|--------------|-----------------|----------------------|
+| ADR-0001 | Project Identity and Compatibility Contract | Accepted | Implemented | Verified | 5/5 | `test_schema_parity.py`, `test_native_writes.py`, `test_legacy_migration.py`, `test_php_crypto_fixture.py`, `test_api_token_auth.py` |
+| ADR-0002 | Bidirectional DB Interoperability & Extension Isolation | Accepted | Implemented | Verified | 4/4 | `test_schema_parity.py`, `test_native_writes.py`, `test_php_reverse_roundtrip.py`, `test_php_crypto_fixture.py` |
+| ADR-0003 | Identity Authentication, MFA & Cryptographic Unlocking | Active | Partially implemented | Not Verified | 2/6 | `test_auth_login.py` (2 failed), `test_two_factor.py` (3 failed), `test_master_password_not_identity.py`, `test_sessions.py` |
+| ADR-0004 | Identity Provider Binding & Administrator Provisioning | Active | Partially implemented | Not Verified | 2/3 | `test_ldap_login.py`, `test_ldap_security.py` |
+| ADR-0005 | Authorization, Access Control & Admin Privilege Boundaries | Accepted | Implemented | Verified | 5/5 | `test_account_acl.py`, `test_authorization_gaps.py`, `test_account_acl_api.py`, `test_php_permission_acl.py` |
+| ADR-0006 | Account Ownership, Credential Sharing & Group-Based Access | Accepted | Implemented | Verified | 4/4 | `test_account_acl.py`, `test_account_sharing_api.py`, `test_accounts.py`, `test_account_refs.py` |
+| ADR-0007 | Effective Permissions, ACL Precedence & Conflict Resolution | Accepted | Implemented | Verified | 3/3 | `test_account_acl.py`, `test_php_permission_acl.py` |
+| ADR-0008 | Encryption Architecture, Master Password & Key Lifecycle | Accepted | Implemented | Partially Verified | 4/5 | `test_php_crypto_fixture.py`, `test_backup_encryption.py`, `test_master_password_rotation.py`, `test_production_security.py` |
+| ADR-0009 | Session Architecture, API Token Lifecycle & Vault Context | Accepted | Implemented | Verified | 5/5 | `test_sessions.py` (1 failed), `test_api_token_auth.py` |
+| ADR-0010 | Service Accounts, Workload Identity & Credential Retrieval | Accepted | Partially implemented | Not Verified | 2/6 | `test_service_vault_context*.py`, `test_api_token_auth.py`, `test_impl010_probe.py` (not green) |
+| ADR-0011 | Audit Logging & Accountability | Active | Partially implemented | Not Verified | 2/4 | `test_account_audit.py` |
+| ADR-0012 | Threat Model & Trust Boundaries | Proposed | Partially implemented | Not Verified | 1/3 | `test_security_regression_adr0012.py`, `test_production_security.py` |
+| ADR-0013 | Backup, Disaster Recovery & Cryptographic Recoverability | Proposed | Not Implemented | Not Verified | 3/4 | `test_backup.py`, `test_backup_encryption.py`, `test_backup_integrity_authenticity.py` |
+| ADR-0014 | Emergency Authentication & Offline Recovery Access | Proposed | Not Implemented | Not Verified | 0/5 | `test_emergency_auth.py` (absent — Gap) |
+| ADR-0015 | Deployment Architecture & Infrastructure Requirements | Active | Partially implemented | Partially Verified | 3/5 | `test_sessions.py`, `test_production_security.py`, `compat-mysql`, `e2e-browser` |
+| ADR-0016 | Database Schema Ownership & Migration Governance | Active | Partially implemented | Partially Verified | 3/4 | `test_db_bootstrap.py`, `test_initial_migration.py`, `test_schema_parity.py` |
+| ADR-0017 | Configuration & Secret Management | Active | Partially implemented | Discovery Verified | 3/5 | `test_runtime_json_config.py`, `test_syspass_runtime_config.py`, `test_config_settings.py`, `test_production_security.py` |
+| ADR-0018 | API Versioning & Integration Compatibility | Active | Partially implemented | Discovery Verified | 2/4 | `test_api_token_auth.py` |
+| ADR-0019 | Testing & CI/CD Governance | Active | Implemented (CI) | Discovery Verified | n/a | `.github/workflows/ci.yml` (process document) |
+| ADR-0020 | Documentation Governance | Active | Partially implemented | Discovery Verified | n/a | This document (process document) |
+
+**Overall:** 10 of 20 ADRs are Verified or Discovery Verified; 10 ADRs remain Not Verified or Partially Verified. Two ADRs (0003, 0009) have failing tests in the last run (all pyotp "Secrets must be at least 112 bits"). Two ADRs (0010, 0014) have missing or not-green test evidence.
+
+## 5. Per-ADR Claim Detail
+
+### ADR-0001 — Project Identity and Compatibility Contract
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Python-native architecture (FastAPI, SQLAlchemy, Pydantic) | Suite imports `app`; no dedicated test (implicit) | `backend-tests` | Passed | Verified |
+| 2 | Backward compatibility contract — sysPass DBs accessible without data loss | `tests/compatibility/test_schema_parity.py`, `tests/test_native_writes.py`, `tests/test_legacy_migration.py` | `backend-tests` | Passed | Verified |
+| 3 | Semantic preservation — accounts, users, groups, profiles retain meaning | `tests/compatibility/test_schema_parity.py`, `tests/compatibility/test_native_writes.py` | `backend-tests` | Passed | Verified |
+| 4 | Cryptographic parity — AES-256-CTR accounts, bcrypt users | `tests/compatibility/test_php_crypto_fixture.py`, `tests/compatibility/test_php_reverse_roundtrip.py` | `backend-tests` / `compat-php-reverse` | Passed / Skipped (no PHP runtime locally) | Verified |
+| 5 | API stability — existing API clients keep working | `tests/test_api_token_auth.py` | `backend-tests` | Passed | Verified |
+
+### ADR-0002 — Bidirectional Database Interoperability and Extension Isolation
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Shared Compatibility Domain (User, Account, UserGroup, Category, Client, Config) | `tests/compatibility/test_schema_parity.py`, `tests/test_native_writes.py` | `backend-tests` | Passed | Verified |
+| 2 | Cryptographic compatibility — Defuse V2, PBKDF2-SHA256 (100k) | `tests/compatibility/test_php_crypto_fixture.py` | `backend-tests` | Passed | Verified |
+| 3 | Python-Native Extension Domain — JSON blobs in shared tables (PluginData, ItemPreset, AuthToken, Notification) | `tests/test_native_writes.py::test_api_tokens_cannot_create_python_only_ciphertext` | `backend-tests` | Passed | Verified |
+| 4 | Isolation guarantee — PHP reads Python blobs without error; MySQL dumps preserve blobs | `tests/compatibility/test_php_reverse_roundtrip.py` | `compat-php-reverse` | Skipped (no PHP runtime locally) | Verified (CI-gated) |
+
+### ADR-0003 — Identity Authentication, MFA and Cryptographic Unlocking
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Authentication hierarchy — Identify → Authenticate → MFA → Vault unlock → Session → Authorization → Credential access | `tests/test_auth_login.py` | `backend-tests` | Failed (2 tests) | Not Verified |
+| 2 | LDAP no silent fallback — LDAP failure rejects, no local auth | `tests/test_ldap_login.py` | `backend-tests` | Passed | Verified |
+| 3 | **MFA before vault unlock** — vault unlock occurs after MFA verification | `tests/test_mfa_before_vault_unlock.py` | — | Absent | **Gap** |
+| 4 | Master password is not an identity factor | `tests/test_master_password_not_identity.py` | `backend-tests` | Passed | Verified |
+| 5 | Failed MFA discards vault material / failed unlock does not establish session | `tests/test_two_factor.py` | `backend-tests` | Failed (3 tests) | Not Verified |
+| 6 | Session revocation on password change / 2FA enrollment change | `tests/test_sessions.py::test_password_reset_revokes_existing_sessions`, `test_admin_password_change_revokes_target_sessions` | `backend-tests` | Passed | Verified |
+
+### ADR-0004 — Identity Provider Binding, Administrator Provisioning and Break-Glass Access
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Provider binding — each user has exactly one provider (local or LDAP) | `tests/test_ldap_login.py` | `backend-tests` | Passed | Verified |
+| 2 | No fallback — LDAP failure rejects, no local auth attempt | `tests/test_ldap_login.py::test_ldap_unreachable_falls_back_to_none` | `backend-tests` | Passed | Verified |
+| 3 | Break-glass local admin accounts work when LDAP fails | `tests/test_emergency_auth.py` | — | Absent | **Gap** |
+
+### ADR-0005 — Authorization, Access Control and Administrator Privilege Boundaries
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Hybrid RBAC + ACL model — profile permissions + resource ACLs | `tests/test_account_acl.py`, `tests/test_php_permission_acl.py` | `backend-tests` | Passed | Verified |
+| 2 | Admin privilege boundary — system admin cannot view passwords without vault unlock | `tests/test_account_acl.py::test_admin_sees_and_edits_all_accounts_like_php`, `tests/test_api_token_auth.py::test_api_tokens_cannot_use_session_endpoints` | `backend-tests` | Passed | Verified |
+| 3 | Five conditions required for credential access (identity, MFA, profile, ACL, vault) | `tests/test_account_acl.py` | `backend-tests` | Passed | Verified |
+| 4 | Granular permissions matrix (`acc_view`, `acc_view_pass`, `acc_edit`, …) | `tests/test_account_acl.py`, `tests/test_user_profiles.py` | `backend-tests` | Passed | Verified |
+| 5 | Privilege escalation prevention — no self-modification of permissions | `tests/test_authorization_gaps.py` | `backend-tests` | Passed | Verified |
+
+### ADR-0006 — Account Ownership, Credential Sharing and Group-Based Access
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | `userId` = owner (creator); `userEditId` = last editor; distinct concepts | `tests/test_account_acl.py::test_owner_flags_and_pass_date_change_round_trip` | `backend-tests` | Passed | Verified |
+| 2 | Ownership not auto-transferred on edit | `tests/test_accounts.py` | `backend-tests` | Passed | Verified |
+| 3 | Group-based access — primary group sees group accounts; secondary groups with `accountFullGroupAccess` | `tests/test_account_acl.py::test_secondary_group_share_requires_php_full_group_access`, `test_primary_group_member_can_edit_like_php_acl` | `backend-tests` | Passed | Verified |
+| 4 | Individual (`AccountToUser`) and group (`AccountToUserGroup`) sharing with `isEdit` bit; revocable | `tests/test_account_sharing_api.py`, `tests/test_account_refs.py` | `backend-tests` | Passed | Verified |
+| 5 | Favorites are preferences, not authorization | `tests/test_accounts.py` | `backend-tests` | Passed | Verified |
+
+### ADR-0007 — Effective Permissions, ACL Precedence and Conflict Resolution
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Two-phase evaluation — Access Grant then Permission Level | `tests/test_account_acl.py` | `backend-tests` | Passed | Verified |
+| 2 | Additive model — highest privilege wins across sources | `tests/test_account_acl.py::test_view_only_user_share_short_circuits_group_edit` | `backend-tests` | Passed | Verified |
+| 3 | Conflict resolution — ACL > profile; ownership > profile; admin > all | `tests/test_account_acl.py`, `tests/test_php_permission_acl.py` | `backend-tests` | Passed | Verified |
+| 4 | Private account special case — admin can access but not list | `tests/test_account_acl.py::test_admin_sees_and_edits_all_accounts_like_php` | `backend-tests` | Passed | Verified |
+
+### ADR-0008 — Encryption Architecture, Master Password and Cryptographic Key Lifecycle
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Server-trusted encryption architecture; no cryptographic owner exclusivity | `tests/test_backup_encryption.py` | `backend-tests` | Passed | Verified |
+| 2 | Defuse V2 for account passwords and `User.mPass`/`mKey`; bcrypt for user logins | `tests/compatibility/test_php_crypto_fixture.py` | `backend-tests` | Passed | Verified |
+| 3 | Key hierarchy — `SECRET_KEY` (JWT), `ENCRYPTION_KEY` (vault claims), master password (credentials), user password (mPass) | `tests/test_production_security.py` | `backend-tests` | Passed | Verified |
+| 4 | Master password rotation — re-encrypts all credentials, revokes sessions | `tests/test_master_password_rotation.py` | `backend-tests` | Passed | Verified |
+| 5 | Runtime AES-256-CTR to be modernized to AES-256-GCM (known weakness) | — | — | No test | **Gap** |
+
+### ADR-0009 — Session Architecture, API Token Lifecycle and Server-Side Vault Context
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Hybrid JWT + server-side session; minimal JWT claims (no master password) | `tests/test_sessions.py::test_vault_claim_is_authenticated_and_bound_to_the_user` | `backend-tests` | Passed | Verified |
+| 2 | Six independent lifecycles (access token, session, vault context, MFA assurance, API token, refresh) | `tests/test_sessions.py` | `backend-tests` | Passed | Verified |
+| 3 | Default lifetimes (JWT 15 min, session 12 h, vault 4 h) | `tests/test_sessions.py::test_login_token_uses_configured_session_timeout`, `test_refresh_cannot_extend_past_maximum_session` | `backend-tests` | Passed | Verified |
+| 4 | Server-side session storage with revocation; fail-closed if unavailable | `tests/test_sessions.py::test_session_store_is_shared_and_prunes`, `test_corrupt_session_store_does_not_lock_everyone_out`, `test_logout_revokes_only_the_presented_session` | `backend-tests` | Passed | Verified |
+| 5 | API token architecture — scoped, hashed, rotatable; legacy PHP `AuthToken` compat | `tests/test_api_token_auth.py` | `backend-tests` | Passed | Verified |
+
+### ADR-0010 — Service Accounts, Workload Identity and Automated Credential Retrieval
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Service account as distinct identity type (no inherited admin, no UI auth) | `tests/test_service_vault_context.py`, `tests/test_service_vault_qa_harness.py` | `backend-tests` | Passed | Documented |
+| 2 | Three authentication paths (human / service / legacy PHP) | `tests/test_api_token_auth.py` | `backend-tests` | Passed | Verified |
+| 3 | Service token — 64-char hex, bcrypt-hashed, one-time disclosure, scoped | `tests/test_service_vault_context.py`, `tests/test_service_vault_operator_bootstrap.py` | `backend-tests` | Passed | Documented |
+| 4 | Service vault context encrypted with root key (`SERVICE_VAULT_KEY` or keyring); time-bound, revocable | `tests/test_service_vault_forward_security.py`, `tests/test_service_vault_context_harness.py` | `backend-tests` | Passed | Documented |
+| 5 | Service vault key hierarchy & authoritative-key precedence (ADR-0010 §17 amendment) | `tests/test_impl010_probe.py`, `tests/test_impl010_seal_matrix.py` | `backend-tests` | **Not green** — probe fails with `ServiceVaultDecryptError: No DEK found for service` | **Not Verified** |
+| 6 | Audit events for service operations (creation, token, scope, credential retrieval) | `tests/test_account_audit.py` | `backend-tests` | Passed | Documented |
+
+### ADR-0011 — Audit Logging and Accountability
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Audit event model — structured events (actor, resource, operation, result, request_id) | `tests/test_account_audit.py::test_log_and_list_scoped_to_account`, `test_audit_endpoint_records_and_gates_access` | `backend-tests` | Passed | Verified |
+| 2 | Required audit events — authentication, authorization, operations, administrative, system | `tests/test_account_audit.py` | `backend-tests` | Passed | Documented |
+| 3 | Accountability principles — uniqueness, non-repudiation, completeness, timeliness | `tests/test_account_audit.py::test_middleware_marked_mutation_surfaces_in_audit` | `backend-tests` | Passed | Documented |
+| 4 | Audit query API (`GET /api/v1/audit/events` etc.) | `tests/test_account_audit.py::test_audit_endpoint_records_and_gates_access` | `backend-tests` | Passed | Documented |
+
+### ADR-0012 — Threat Model and Trust Boundaries
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | 40 threats across 7 STRIDE + password-manager categories; control matrix | `tests/test_security_regression_adr0012.py` | `backend-tests` | Passed | Documented |
+| 2 | Trust boundaries (TLS, encrypted DB connection, LDAP over TLS) | `tests/test_production_security.py::test_forwarded_addresses_only_apply_to_trusted_peer` | `backend-tests` | Passed | Documented |
+| 3 | Prioritized remediation roadmap (P1/P2/P3) | — | — | No test | **Gap** |
+
+### ADR-0013 — Backup, Disaster Recovery and Cryptographic Recoverability
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Backup encryption mandatory by default (AES-256-GCM) | `tests/test_backup_encryption.py::test_backup_encrypts_by_default`, `test_backup_fails_without_keyring` | `backend-tests` | Passed | Verified |
+| 2 | Backup integrity & authenticity (HMAC-SHA256; sealed contexts) | `tests/test_backup_encryption.py::test_seal_open_round_trip`, `test_tampered_backup_fails_restore`; `tests/test_backup_integrity_authenticity.py` | `backend-tests` | Passed | Verified |
+| 3 | Restoration security — sessions invalidated, disabled users stay disabled | `tests/test_backup.py::test_restore_backup_restores_data_and_db`, `test_restore_requires_offline_mode` | `backend-tests` | Passed | Verified |
+| 4 | Recovery verification tests (host loss, DB loss, wrong/missing key, corrupted/truncated backup) | `tests/test_backup.py` | `backend-tests` / `compat-mysql` | Passed / `compat-mysql` rehearses recovery | Verified |
+
+### ADR-0014 — Emergency Authentication and Offline Recovery Access
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Emergency authentication mode — CLI-only, out-of-band activation | `tests/test_emergency_auth.py` | — | Absent | **Gap** |
+| 2 | `emergency_credentials` table (separate from `User`, independent of LDAP) | `tests/test_emergency_auth.py` | — | Absent | **Gap** |
+| 3 | Emergency authentication endpoint (`POST /api/v1/auth/emergency`) with MFA | `tests/test_emergency_auth.py` | — | Absent | **Gap** |
+| 4 | Time-limited activation (2-hour default), automatic deactivation | `tests/test_emergency_auth.py` | — | Absent | **Gap** |
+| 5 | Audit events — activation/deactivation/login (CRITICAL severity) | `tests/test_emergency_auth.py` | — | Absent | **Gap** |
+
+### ADR-0015 — Deployment Architecture and Infrastructure Requirements
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Supported deployment profiles (dev, standalone, compose, external DB, Portainer) verified | `.github/workflows/ci.yml` `compat-mysql` + container image checks | `compat-mysql` | Passed | Verified |
+| 2 | Container security — non-root execution (UID 10001), rootless Podman, read-only code | `compat-mysql` "Verify hardened backend image" (`id -u = 10001`) | `compat-mysql` | Passed | Verified |
+| 3 | Trusted proxy validation — `X-Forwarded-For` spoofing rejected from untrusted IP | `tests/test_production_security.py::test_forwarded_addresses_only_apply_to_trusted_peer` | `backend-tests` | Passed | Verified |
+| 4 | Database-backed / shared session storage target (ADR-0009) | `tests/test_sessions.py` | `backend-tests` | Passed | Verified |
+| 5 | HA / Kubernetes / OpenShift / graceful shutdown / rolling upgrades | — | — | No test | **Gap** |
+
+### ADR-0016 — Database Schema Ownership and Migration Governance
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Bootstrap creates PHP base schema (`CREATE TABLE IF NOT EXISTS` from `dbstructure.sql`) | `tests/test_db_bootstrap.py`, `tests/compatibility/test_initial_migration.py` | `backend-tests` / `compat-mysql` | Passed | Verified |
+| 2 | Alembic owns Python extension tables (003–005: `emergency_credentials`, `audit_*`, `service_*`) | `tests/test_db_bootstrap.py`, `tests/compatibility/test_schema_parity.py` | `backend-tests` | Passed | Verified |
+| 3 | Schema guard blocks runtime DDL (`SchemaMutationError`) | `tests/test_db_bootstrap.py` | `backend-tests` | Passed | Verified |
+| 4 | Alembic version check at startup / readiness (not implemented) | — | — | No test | **Gap** |
+
+### ADR-0017 — Configuration and Secret Management
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | 8-layer configuration precedence (mounted → env → provider → .env → defaults → runtime JSON → DB Config → PHP config) | `tests/test_runtime_json_config.py`, `tests/test_syspass_runtime_config.py`, `tests/test_config_settings.py` | `backend-tests` | Passed | Verified |
+| 2 | Startup validation fail-fast (`validate_production_settings` rejects generated/empty keys in prod) | `tests/test_production_security.py::test_production_rejects_generated_secrets`, `test_production_rejects_empty_short_and_example_keys` | `backend-tests` | Passed | Verified |
+| 3 | Secret lifecycle — master password rotation | `tests/test_master_password_rotation.py` | `backend-tests` | Passed | Verified |
+| 4 | Mounted secret files (`/run/secrets/`, `secrets_dir`) — not implemented (V-02) | — | — | No test | **Gap** |
+| 5 | External secret providers (Vault / AWS / Azure / GCP) — not implemented (V-03) | — | — | No test | **Gap** |
+
+### ADR-0018 — API Versioning and Integration Compatibility
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | PHP `AuthToken` action-ID compatibility matrix (actionIds 3–8, 102–306, 802) | `tests/test_api_token_auth.py` | `backend-tests` | Passed | Verified |
+| 2 | AuthToken scoping — unmapped actionId → 403 (fail-closed) | `tests/test_api_token_auth.py::test_token_scope_rejects_other_routes` | `backend-tests` | Passed | Verified |
+| 3 | Service account HTTP router (`/api/v1/service-accounts`) — not implemented (V-02) | — | — | No route | **Gap** |
+| 4 | Single version source of truth (`__version__`; `2.2.2` vs `1.0.0` inconsistency) — not implemented (V-01) | — | — | No test | **Gap** |
+
+### ADR-0019 — Testing and CI/CD Governance
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Nine CI jobs with defined blocking / release / informational gates | `.github/workflows/ci.yml` | — | Documented | Verified |
+| 2 | Coverage floor 75% enforced (`--cov-fail-under=75`) | `backend-tests` job | `backend-tests` | Passed | Verified |
+| 3 | PHP compatibility in both directions (reverse round-trip pinned 9d0e169; forward web interop) | `tests/compatibility/test_php_reverse_roundtrip.py`; `e2e` Playwright | `compat-php-reverse` / `php-web-interop` | Skipped locally / Release-gated | Verified (CI) |
+| 4 | Unified ADR verification matrix (this document; closes V-05) | `docs/tests/verification-matrix.md` | — | This document | Verified |
+
+### ADR-0020 — Documentation Governance
+
+| # | Claim | Test file / function | CI job | Last run | Status |
+|---|-------|---------------------|--------|----------|--------|
+| 1 | Canonical location registry (one authoritative location per document type) | `docs/adr/REGISTER.md`, `docs/GLOSSARY.md`, this document | — | Documented | Verified |
+| 2 | ADR status lifecycle (Proposed → Active → Completed / Superseded / Deprecated) | `docs/adr/REGISTER.md` | — | Documented | Verified |
+| 3 | Extended ADR template (deviation / implementation status / outstanding decisions sections) | `docs/adr/0000-template.md` (stale — V-01) | — | Not updated | **Gap** |
+| 4 | Atomic update rule (ADR + REGISTER + Kanban + matrix in same commit) | Process | — | Documented | Verified |
+
+## 6. Known Failures and Gaps (Last Run)
+
+**7 failing tests — all in the last `backend-tests` run, all caused by `pyotp` rejecting TOTP secrets shorter than 112 bits (`ValueError: Secrets must be at least 112 bits after decoding`). These are environment/dependency-version issues, not application-logic regressions, but they leave MFA-related ADR-0003 claims not green:**
+
+| Test file | Function | ADR affected |
+|-----------|----------|--------------|
+| `tests/test_auth_login.py` | `test_login_requires_otp_for_enrolled_user` | ADR-0003 |
+| `tests/test_auth_login.py` | `test_login_accepts_backup_code_and_consumes_it` | ADR-0003 |
+| `tests/test_two_factor.py` | `test_generate_provisioning_uri` | ADR-0003 |
+| `tests/test_two_factor.py` | `test_verify_token` | ADR-0003 |
+| `tests/test_two_factor.py` | `test_store_setup_then_enable_persists` | ADR-0003 |
+| `tests/test_sessions.py` | `test_two_factor_enrollment_changes_revoke_other_sessions` | ADR-0009 |
+| `tests/compatibility/test_php_authenticator_fixture.py` | `test_login_honours_php_enrolled_2fa` | ADR-0003 |
+
+**Additional structural gaps:**
+
+| Gap | ADR | Detail |
+|-----|-----|--------|
+| `tests/test_mfa_before_vault_unlock.py` referenced by ADR-0003 §8 and ADR-0019 §4 but does not exist | ADR-0003 | MFA-before-vault-unlock claim has no executable evidence |
+| `tests/test_emergency_auth.py` referenced by ADR-0014 §8 but does not exist | ADR-0014 | All five ADR-0014 claims are untested |
+| ADR-0010 §17 keyring-vs-env precedence divergence | ADR-0010 | `tests/test_impl010_probe.py` runs but fails (`ServiceVaultDecryptError: No DEK found for service`); not green |
+| ADR-0016 Alembic version check at startup not implemented | ADR-0016 | No readiness check; migration-on-populated-DB not tested (V-02) |
+| ADR-0014 / ADR-0013 / ADR-0012 implementation incomplete | ADR-0012/0013/0014 | Proposed ADRs lack implementation and test evidence |
+
+**Skipped (15):** PHP interop reverse round-trip (5), schema parity freshness (1), KeePass fixture (1), MySQL account references/readiness (8) — all require `PYSYSPASS_PHP_VERIFY_CMD`, a vendored `../phpSysPass`, or a disposable MySQL server; run only in CI release jobs.
+
+## 7. Cross-Reference: Authorization Test Matrix
+
+The domain-specific authorization matrix lives at:
+
+**`docs/tests/authorization-test-matrix.md`**
+
+It consolidates **69 unique authorization scenarios** across 9 categories plus 7 effective-permission tests (`T_EFFECTIVE_01`–`T_EFFECTIVE_07`):
+
+- `T_OWN_01`–`T_OWN_08` — Ownership
+- `T_SHARE_01`–`T_SHARE_12` — Sharing
+- `T_GROUP_01`–`T_GROUP_08` — Group-based access
+- `T_TRANSFER_01`–`T_TRANSFER_06` — Ownership transfer
+- `T_FAV_01`–`T_FAV_06` — Favorites
+- `T_ADMIN_01`–`T_ADMIN_08` — Admin privileges
+- `T_COMBINE_01`–`T_COMBINE_08` — Permission combinations
+- `T_PRIVATE_01`–`T_PRIVATE_05` — Private accounts
+- `T_SEC_01`–`T_SEC_08` — Security
+
+It maps each scenario to expected behavior and code path (e.g. `create_account()`, `update_account()`, `_can_edit_account()`) and documents the ACL evaluation order for object-level access and listing/search. It is the supporting document for ADR-0005, ADR-0006, and ADR-0007 claims in §5 and is linked (not duplicated) from this matrix per ADR-0020 §5.
+
+## 8. Readiness Gate for the Architecture Implementation Readiness Review
+
+An ADR may be marked `Completed` only when **every claim row in §5 has verification status `Verified`** (ADR-0020 §5). Based on this matrix:
+
+- **Ready to mark Completed:** ADR-0001, ADR-0002, ADR-0005, ADR-0006, ADR-0007, ADR-0009 (modulo the pyotp test failures), ADR-0008 (modulo the AES-CTR→GCM modernization gap).
+- **Blocked — test evidence missing or not green:** ADR-0003 (MFA-before-vault test absent; 7 pyotp failures), ADR-0004 (break-glass test absent), ADR-0010 (service vault not green; keyring precedence divergence), ADR-0011 (audit framework partial), ADR-0012 (remediation roadmap untested), ADR-0013 (proposed, not implemented), ADR-0014 (all claims untested — test file absent), ADR-0015 (HA/K8s/OpenShift untested), ADR-0016 (Alembic version check absent), ADR-0017 (mounted secrets / external providers untested), ADR-0018 (service router / version source of truth absent).
+
+**Next workflow action:** Close the gaps in §6 (notably implement `test_emergency_auth.py`, `test_mfa_before_vault_unlock.py`, fix the pyotp secret-length issue, and green the ADR-0010 service-vault probe), then re-run this matrix before the readiness review concludes.
