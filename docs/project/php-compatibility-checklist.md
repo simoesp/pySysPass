@@ -160,8 +160,9 @@ Compatibility should be treated as successful only when:
   seconds, from runtime JSON or the `Config` table; PHP's `config.xml`
   `sessionTimeout` is not read) and end on logout.
   Tokens bind to an HMAC of `User.pass`, so a password changed by sysPass PHP
-  also ends pySysPass sessions. Revocation state lives in `data/sessions.json`,
-  not in PHP tables.
+  also ends pySysPass sessions. Revocation state lives in the Python extension
+  `sessions` table, not in PHP tables; the legacy `data/sessions.json` is
+  imported once and archived (IMPL-017).
 - ✅ Item presets use PHP's format: types `account.permission`,
   `account.private`, `account.password`, and `session.timeout`;
   PHP-serialized `SP\DataModel\ItemPreset\*` data; and PHP's

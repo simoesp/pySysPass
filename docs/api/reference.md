@@ -158,9 +158,13 @@ Session tokens follow sysPass PHP session semantics:
   token.
 - Changing `SECRET_KEY` invalidates all tokens. Tokens issued before this
   change (without session claims) are rejected; users sign in again.
-- Revoked token IDs live in `data/sessions.json` until they expire. This is
-  deployment state, not PHP data. Backends that share it must share `/app/data`.
-  Deleting it forgets only revocations of tokens that have not yet expired.
+- Revoked token IDs and per-user "not before" revocation stamps live in the
+  `sessions` database table (Python extension, Alembic revision
+  `006_database_sessions`) until they expire. This is deployment state, not PHP
+  data; every worker and replica shares it, so revocation is immediate across
+  processes. The transitional `data/sessions.json` file is imported once and
+  archived as `data/sessions.json.migrated`. Dropping the extension table forgets
+  only revocations of tokens that have not yet expired.
 
 Per-user `SessionTimeout` item presets are not applied yet. PHP stores them as
 serialized objects with an address/mask condition, and pySysPass does not read

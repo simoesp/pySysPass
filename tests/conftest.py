@@ -88,11 +88,12 @@ def _bootstrap_test_fixtures(db) -> UserGroup:
 
 @pytest.fixture(autouse=True)
 def isolated_session_store(tmp_path, monkeypatch):
-    """Keep session revocation state out of the checkout's data/ directory."""
+    """Bind session revocation state to the in-memory suite database."""
     from app.services.session_service import session_store
 
     monkeypatch.setattr(session_store, "path", tmp_path / "sessions.json")
-    monkeypatch.setattr(session_store, "_cache", None)
+    monkeypatch.setattr(session_store, "_session_factory", TestingSessionLocal)
+    monkeypatch.setattr(session_store, "_legacy_checked", False)
     return session_store
 
 
