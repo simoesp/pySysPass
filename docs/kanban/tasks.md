@@ -1,5 +1,10 @@
 # Kanban Tasks - Documentation and Security Implementation
 
+> **Non-authoritative:** This Kanban task board is a convenience tracking view, not the source of truth.
+> The operational Hermes Kanban board (`pysyspass`) is authoritative for task state, dependencies,
+> and assignments; this document may lag the board. On conflict, the Kanban database prevails.
+> See ADR-0020 (Documentation Governance).
+
 This Kanban board tracks all tasks from the documentation reconciliation and security implementation work.
 
 **Operational Hermes Kanban board (`pysyspass`): 30 tasks total**
