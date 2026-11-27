@@ -14,3 +14,7 @@ select = ["E", "W", "N"]
 "app/core/defuse_compat.py" = ["N806"]
 # Fallback stub keeps ldap3's exception class name.
 "app/services/ldap_service.py" = ["N818"]
+# Test function names mirror upstream PHP test IDs (T-*, T-PM-*, etc.) and
+# helper names mirror the Defuse reference; these are deliberate PHP-parity
+# names, not naming violations (see AGENTS.md PHP-parity rules).
+"tests/*" = ["N802", "N806"]

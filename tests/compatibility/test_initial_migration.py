@@ -37,7 +37,9 @@ def test_initial_migration_uses_the_canonical_php_schema_loader():
 def test_initial_migration_canonical_schema_covers_every_orm_table():
     migration_tables = set(_ordered_schema_table_names())
     orm_tables = {
-        name for name, table in Base.metadata.tables.items() if not table.info.get("is_view")
+        name
+        for name, table in Base.metadata.tables.items()
+        if not table.info.get("is_view") and not table.info.get("is_php_extension")
     }
 
     assert migration_tables == orm_tables

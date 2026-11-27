@@ -17,6 +17,8 @@ from app.services.readiness_service import run_readiness_checks
 from app.services.runtime_policy import get_policy
 from app.services.task_service import task_service
 from app.core.operations import record_failure
+from app import __version__
+from app.middleware import request_id_middleware
 from contextlib import asynccontextmanager
 import logging
 import re
@@ -102,7 +104,7 @@ async def lifespan(application: FastAPI):
 app = FastAPI(
     title="sysPass Python",
     description="Password Manager - Python Edition",
-    version="2.2.2",
+    version=__version__,
     lifespan=lifespan,
 )
 
@@ -191,6 +193,10 @@ async def force_https_middleware(request: Request, call_next):
 # Uvicorn must use --no-proxy-headers to avoid a second trust policy.
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.TRUSTED_PROXY_HOSTS)
 
+# X-Request-ID correlation header on every response (IMPL-027). Registered
+# early so audit and downstream middleware can read request.state.request_id.
+app.middleware("http")(request_id_middleware)
+
 # Include routers
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(accounts.router, prefix="/api/v1", tags=["Accounts"])
@@ -227,7 +233,14 @@ async def schema_mutation_exception_handler(request: Request, exc: SchemaMutatio
 
 @app.get("/")
 async def root():
-    return {"message": "sysPass Python API", "version": "1.0.0"}
+    return {"message": "sysPass Python API", "version": __version__}
+
+
+@app.get("/api/v1/version")
+async def get_version():
+    """Report the running app version (single source of truth: ``app.__version__``)."""
+    return {"version": __version__}
+
 
 @app.get("/health")
 @app.get("/health/live")

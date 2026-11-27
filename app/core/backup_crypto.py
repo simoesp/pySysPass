@@ -48,15 +48,15 @@ class BackupCryptoError(RuntimeError):
     """Base error for backup encryption failures."""
 
 
-class BackupKeyMissing(BackupCryptoError):
+class BackupKeyMissing(BackupCryptoError):  # noqa: N818
     """No usable backup encryption key is configured."""
 
 
-class BackupKeyUnreadable(BackupCryptoError):
+class BackupKeyUnreadable(BackupCryptoError):  # noqa: N818
     """The key file exists but cannot be parsed or is insufficiently protected."""
 
 
-class BackupDecryptionFailed(BackupCryptoError):
+class BackupDecryptionFailed(BackupCryptoError):  # noqa: N818
     """Authentication tag mismatch: wrong key or tampered/corrupted backup."""
 
 
