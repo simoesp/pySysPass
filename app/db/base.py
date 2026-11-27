@@ -1,3 +1,5 @@
+import os
+
 from sqlalchemy import create_engine
 from sqlalchemy import event
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
@@ -82,19 +84,52 @@ def _schema_guard_enabled() -> bool:
     return bool(settings.SQLALCHEMY_SCHEMA_GUARD)
 
 
+def prevent_schema_mutations(conn, cursor, statement, parameters, context, executemany):
+    """Block PHP-owned schema changes attempted through a SQLAlchemy connection."""
+    if not _schema_guard_enabled():
+        return
+
+    if SCHEMA_STATEMENT_RE.match(statement):
+        raise SchemaMutationError(
+            "SQLAlchemy schema-guard mode is enabled; refusing database schema change."
+        )
+
+
 if engine is not None:
-    @event.listens_for(engine, "before_cursor_execute")
-    def prevent_schema_mutations(conn, cursor, statement, parameters, context, executemany):
-        if not _schema_guard_enabled():
-            return
+    event.listen(engine, "before_cursor_execute", prevent_schema_mutations)
 
-        if SCHEMA_STATEMENT_RE.match(statement):
-            raise SchemaMutationError(
-                "SQLAlchemy schema-guard mode is enabled; refusing database schema change."
-            )
+# ``settings`` is a singleton built at import time.  A test harness (or an
+# operator reloading configuration) can set DATABASE_URL after that point, so
+# keep a lazily created engine for the guard and resolve it when a session is
+# constructed.  Bootstrap and Alembic still bypass the guard via their own
+# connections; this only makes the Python runtime path bind reliably.
+_guard_engine = engine
 
 
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, class_=GuardedSession)
+def _resolve_guard_engine():
+    global _guard_engine
+    if _guard_engine is None:
+        # settings may predate a DATABASE_URL set later in os.environ (pytest
+        # imports the app during collection, before test modules set the var).
+        database_url = settings.DATABASE_URL or os.environ.get("DATABASE_URL")
+        if not database_url:
+            return None
+        _guard_engine = create_engine(database_url, pool_pre_ping=True)
+        event.listen(_guard_engine, "before_cursor_execute", prevent_schema_mutations)
+    return _guard_engine
+
+
+class _GuardedSessionMaker(sessionmaker):
+    """Bind each new session to the resolved guard engine, not a stale None bind."""
+
+    def __call__(self, **local_kw):
+        kw = dict(self.kw)
+        kw["bind"] = _resolve_guard_engine()
+        kw.update(local_kw)
+        return self.class_(**kw)
+
+
+SessionLocal = _GuardedSessionMaker(autocommit=False, autoflush=False, bind=engine, class_=GuardedSession)
 
 Base = declarative_base()
 
