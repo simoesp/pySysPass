@@ -19,6 +19,18 @@ from app.services.readiness_service import run_readiness_checks
 
 SECRET = "s" * 40
 
+# Extension tables from Alembic migrations 003-005 that the readiness check requires.
+EXTENSION_TABLES = (
+    "emergency_credentials",
+    "audit_events",
+    "audit_archives",
+    "audit_retention_policies",
+    "audit_access_logs",
+    "service_accounts",
+    "service_auth_tokens",
+    "service_vault_contexts",
+)
+
 
 def _config(tmp_path, **overrides):
     values = {
@@ -55,7 +67,7 @@ def storage(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _engine(with_schema: bool):
+def _engine(with_schema: bool, with_alembic: bool = True):
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     if with_schema:
         Base.metadata.create_all(
@@ -64,6 +76,14 @@ def _engine(with_schema: bool):
         with engine.begin() as conn:
             for view in VIEW_TABLES:
                 conn.execute(text(f"CREATE VIEW {view} AS SELECT 1 AS id"))
+    if with_alembic and with_schema:
+        with engine.begin() as conn:
+            # Create alembic_version table with the minimum required version
+            conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+            conn.execute(text("INSERT INTO alembic_version (version_num) VALUES ('005')"))
+            # Create minimal extension tables so the check passes
+            for table in EXTENSION_TABLES:
+                conn.execute(text(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY)"))
     return engine
 
 
@@ -82,12 +102,14 @@ def test_not_ready_without_database(storage):
     assert result["ready"] is False
     assert result["checks"]["database"] == {"ok": False, "reason": "database not configured"}
     assert result["checks"]["schema"] == {"ok": False, "reason": "database unavailable"}
+    assert result["checks"]["alembic_version"] == {"ok": False, "reason": "database unavailable"}
 
 
 def test_not_ready_when_schema_missing(storage):
     result = _run(_engine(with_schema=False), _config(storage))
     assert result["checks"]["database"]["ok"] is True
     assert result["checks"]["schema"] == {"ok": False, "reason": "sysPass schema tables or views missing"}
+    assert result["checks"]["alembic_version"] == {"ok": False, "reason": "schema unavailable"}
     assert result["ready"] is False
 
 
@@ -144,7 +166,13 @@ def test_endpoints_separate_liveness_from_readiness(storage, monkeypatch):
     assert response.status_code == 503
     body = response.json()
     assert body["status"] == "not_ready"
-    assert set(body["checks"]) == {"configuration", "database", "schema", "storage"}
+    assert set(body["checks"]) == {
+        "configuration",
+        "database",
+        "schema",
+        "storage",
+        "alembic_version",
+    }
     # Unauthenticated probe output must not disclose paths or secrets.
     serialized = json.dumps(body)
     assert str(storage) not in serialized
@@ -159,3 +187,51 @@ def test_ready_endpoint_returns_200(storage, monkeypatch):
     response = TestClient(main_module.app).get("/health/ready")
     assert response.status_code == 200
     assert response.json()["status"] == "ready"
+
+
+def test_not_ready_when_alembic_version_table_missing(storage):
+    """Missing alembic_version table fails readiness."""
+    engine = _engine(with_schema=True, with_alembic=False)
+    result = _run(engine, _config(storage))
+    assert result["ready"] is False
+    assert result["checks"]["alembic_version"]["ok"] is False
+    assert "alembic_version table missing" in result["checks"]["alembic_version"]["reason"]
+
+
+def test_not_ready_when_alembic_version_below_minimum(storage):
+    """Alembic version below minimum fails readiness."""
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(
+        engine, tables=[t for t in Base.metadata.sorted_tables if not t.info.get("is_view")]
+    )
+    with engine.begin() as conn:
+        for view in VIEW_TABLES:
+            conn.execute(text(f"CREATE VIEW {view} AS SELECT 1 AS id"))
+        conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+        conn.execute(text("INSERT INTO alembic_version (version_num) VALUES ('002')"))  # Below minimum 005
+        for table in EXTENSION_TABLES:
+            conn.execute(text(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY)"))
+    result = _run(engine, _config(storage))
+    assert result["ready"] is False
+    assert result["checks"]["alembic_version"]["ok"] is False
+    assert "alembic version 002 < minimum 005" in result["checks"]["alembic_version"]["reason"]
+
+
+def test_not_ready_when_extension_tables_missing(storage):
+    """Missing extension tables fails readiness even with correct alembic version."""
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(
+        engine, tables=[t for t in Base.metadata.sorted_tables if not t.info.get("is_view")]
+    )
+    with engine.begin() as conn:
+        for view in VIEW_TABLES:
+            conn.execute(text(f"CREATE VIEW {view} AS SELECT 1 AS id"))
+        conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+        conn.execute(text("INSERT INTO alembic_version (version_num) VALUES ('005')"))
+        # Only create some extension tables
+        conn.execute(text("CREATE TABLE emergency_credentials (id INTEGER PRIMARY KEY)"))
+        conn.execute(text("CREATE TABLE audit_events (id INTEGER PRIMARY KEY)"))
+    result = _run(engine, _config(storage))
+    assert result["ready"] is False
+    assert result["checks"]["alembic_version"]["ok"] is False
+    assert "Python extension tables missing" in result["checks"]["alembic_version"]["reason"]
