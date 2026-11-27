@@ -2,20 +2,25 @@
 
 sysPass PHP keeps server-side PHP sessions: logout destroys the session and
 ``session_timeout`` expires it after inactivity. pySysPass issues JWTs, so the
-same guarantees come from three mechanisms that need no PHP schema changes:
+same guarantees come from three mechanisms:
 
 * Credential fingerprint: every token carries ``sfp``, an HMAC of the user's
   current login password hash. Any password change or reset, whether made by
   pySysPass or PHP, invalidates every token issued before it.
-* Ephemeral session state: a small locked JSON file beside the runtime config
-  records revoked token IDs (logout, refresh) until they expire, and a per-user
-  "not before" time that revokes all of a user's tokens (2FA enrollment
-  changes). It is deployment state, not PHP data, and may be deleted safely;
-  deleting it only forgets revocations of still-unexpired tokens.
+* Authoritative revocation state: revoked token IDs (logout, refresh) and
+  per-user / global "not before" stamps live in the shared ``sessions``
+  database table (ADR-0009 §5, ADR-0016 §12). Every worker and replica reads
+  the same rows, so revocation is immediate across processes. The transitional
+  ``data/sessions.json`` file is imported once and then archived. This is
+  deployment state, not PHP data, and may be dropped safely (dropping it only
+  forgets revocations of still-unexpired tokens).
 * Inactivity timeout: tokens expire ``session_timeout`` seconds after issue
   (PHP default 300). The SPA refreshes only after real user input, so polling
   does not keep an idle session alive. Refreshes cannot extend a session past
   ``MAX_SESSION_SECONDS`` from the original login.
+
+The session store fails closed: if the database is unavailable, every request
+is rejected rather than falling back to stateless JWT validation (ADR-0009 §11).
 
 Changing ``SECRET_KEY`` invalidates every token. Changing ``ENCRYPTION_KEY``
 leaves tokens valid but makes their embedded vault key unreadable, which the
@@ -26,20 +31,40 @@ import hmac
 import json
 import secrets
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Iterator, Optional
+
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import BASE_DIR, settings
-from app.core.runtime_json_config import locked_path, write_text_atomically
+from app.models.session import Session as SessionRecord
 
 DEFAULT_SESSION_TIMEOUT = 300
 ALL_USERS = "*"
 MIN_SESSION_TIMEOUT = 60
 MAX_SESSION_SECONDS = 24 * 3600
 
+LEGACY_MARKER = "__legacy_sessions_json_imported__"
+
+
+class SessionStoreUnavailableError(RuntimeError):
+    """The authoritative session backend could not be reached (fail closed)."""
+
 
 def _store_path() -> Path:
+    """Path of the transitional file, kept as the legacy import source.
+
+    ``app/core/service_vault_key.py`` uses its parent as the deployment data
+    directory, so the attribute remains part of the store's public surface.
+    """
     return BASE_DIR / "data" / "sessions.json"
+
+
+def _default_session_factory():
+    from app.db.base import SessionLocal
+
+    return SessionLocal()
 
 
 def session_fingerprint(user) -> str:
@@ -80,72 +105,205 @@ def resolve_session_timeout(db, user_id: Optional[int] = None, client_ip: Option
 
 
 class SessionStore:
-    """Cross-process revocation state in ``data/sessions.json``."""
+    """Authoritative revocation state in the shared ``sessions`` table.
 
-    def __init__(self, path: Optional[Path] = None):
+    A short-lived SQLAlchemy session is opened per operation, which keeps the
+    module-level singleton usable from request dependencies and from CLI
+    scripts without threading a ``db`` argument through every caller. Inject
+    ``session_factory`` to point the store at a different database (tests use
+    the in-memory suite engine).
+    """
+
+    def __init__(
+        self,
+        path: Optional[Path] = None,
+        session_factory: Optional[Callable] = None,
+    ):
         self.path = path or _store_path()
-        self._cache: Optional[tuple] = None
+        self._session_factory = session_factory or _default_session_factory
+        self._legacy_checked = False
 
-    def _read(self) -> dict:
+    @contextmanager
+    def _connection(self) -> Iterator:
+        db = self._session_factory()
         try:
-            stat = self.path.stat()
-        except FileNotFoundError:
-            return {"revoked": {}, "not_before": {}}
-        key = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-        if self._cache and self._cache[0] == key:
-            return self._cache[1]
-        try:
-            document = json.loads(self.path.read_text(encoding="utf-8"))
-        except ValueError:
-            # Fail closed would lock everyone out on corruption; this file is
-            # an optimization over token expiry, so start over instead.
-            document = {}
-        document = {
-            "revoked": dict(document.get("revoked") or {}),
-            "not_before": dict(document.get("not_before") or {}),
-        }
-        self._cache = (key, document)
-        return document
+            self._import_legacy(db)
+            yield db
+        finally:
+            db.close()
 
-    def _update(self, change) -> None:
-        with locked_path(self.path):
-            self._cache = None
-            document = self._read()
-            now = time.time()
-            document["revoked"] = {
-                jti: exp for jti, exp in document["revoked"].items() if exp > now
-            }
-            document["not_before"] = {
-                uid: ts for uid, ts in document["not_before"].items() if ts > now - MAX_SESSION_SECONDS
-            }
-            change(document)
-            write_text_atomically(self.path, json.dumps(document, sort_keys=True) + "\n")
-            self._cache = None
+    # -- one-time migration from the transitional JSON file -----------------
+
+    def _import_legacy(self, db) -> None:
+        """Import ``sessions.json`` once, then archive it (ADR-0016 §12)."""
+        if self._legacy_checked:
+            return
+        self._legacy_checked = True
+
+        path = Path(self.path)
+        if not path.exists():
+            return
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            # A corrupt transitional file must not lock anyone out; the new
+            # authoritative store starts empty and remains usable.
+            return
+
+        if db.query(SessionRecord).filter_by(session_id=LEGACY_MARKER).first() is not None:
+            return
+
+        now = time.time()
+        rows = []
+        for jti, expiry in dict(document.get("revoked") or {}).items():
+            exp = float(expiry)
+            if exp > now:
+                rows.append(SessionRecord(
+                    session_id=str(jti),
+                    scope="token",
+                    authenticated_until=exp,
+                    revoked=True,
+                    revoked_until=exp,
+                    created_at=now,
+                ))
+
+        for user_id, stamp_value in dict(document.get("not_before") or {}).items():
+            stamp = float(stamp_value)
+            if stamp <= now - MAX_SESSION_SECONDS:
+                continue
+            is_global = str(user_id) == ALL_USERS
+            rows.append(SessionRecord(
+                session_id=ALL_USERS if is_global else f"user:{user_id}",
+                user_id=None if is_global else int(user_id) if str(user_id).isdigit() else None,
+                scope="global" if is_global else "user",
+                not_before=stamp,
+                revoked=True,
+                revoked_until=stamp + MAX_SESSION_SECONDS,
+                created_at=now,
+            ))
+
+        rows.append(SessionRecord(
+            session_id=LEGACY_MARKER,
+            scope="meta",
+            revoked=False,
+            created_at=now,
+        ))
+
+        try:
+            db.add_all(rows)
+            db.commit()
+        except IntegrityError:
+            # Another worker imported concurrently; its rows win.
+            db.rollback()
+            return
+
+        # Archive, never delete, so the migration is auditable and reversible.
+        try:
+            path.replace(Path(str(path) + ".migrated"))
+        except OSError:
+            pass
+
+    # -- row helpers --------------------------------------------------------
+
+    @staticmethod
+    def _prune(db, now: float) -> int:
+        return db.query(SessionRecord).filter(
+            SessionRecord.revoked_until.isnot(None),
+            SessionRecord.revoked_until <= now,
+        ).delete(synchronize_session=False)
+
+    @staticmethod
+    def _upsert(db, session_id: str, scope: str, **fields) -> None:
+        now = time.time()
+        row = db.query(SessionRecord).filter_by(session_id=session_id).first()
+        if row is None:
+            db.add(SessionRecord(session_id=session_id, scope=scope, created_at=now, **fields))
+        else:
+            row.scope = scope
+            for key, value in fields.items():
+                setattr(row, key, value)
+        SessionStore._prune(db, now)
+        db.commit()
+
+    # -- public API (unchanged for all callers) -----------------------------
 
     def revoke_token(self, jti: str, expires_at: float) -> None:
-        if float(expires_at) <= time.time():
+        exp = float(expires_at)
+        if exp <= time.time():
             return  # already unusable; nothing to remember
-        self._update(lambda doc: doc["revoked"].__setitem__(jti, float(expires_at)))
+        try:
+            with self._connection() as db:
+                self._upsert(
+                    db,
+                    str(jti),
+                    "token",
+                    authenticated_until=exp,
+                    revoked=True,
+                    revoked_until=exp,
+                )
+        except SessionStoreUnavailableError:
+            raise
+        except Exception as exc:
+            raise SessionStoreUnavailableError("session backend unavailable while revoking token") from exc
 
     def revoke_user(self, user_id: int, before: Optional[float] = None) -> None:
-        stamp = time.time() if before is None else before
-        self._update(lambda doc: doc["not_before"].__setitem__(str(user_id), float(stamp)))
+        stamp = time.time() if before is None else float(before)
+        is_global = str(user_id) == ALL_USERS
+        session_id = ALL_USERS if is_global else f"user:{user_id}"
+        fields = {
+            "user_id": None if is_global else int(user_id),
+            "not_before": stamp,
+            "revoked": True,
+            "revoked_until": stamp + MAX_SESSION_SECONDS,
+        }
+        try:
+            with self._connection() as db:
+                self._upsert(db, session_id, "global" if is_global else "user", **fields)
+        except SessionStoreUnavailableError:
+            raise
+        except Exception as exc:
+            raise SessionStoreUnavailableError("session backend unavailable while revoking user") from exc
 
     def revoke_all(self, before: Optional[float] = None) -> None:
         """End every session, e.g. after the vault master password changes."""
         self.revoke_user(ALL_USERS, before)
 
     def is_revoked(self, payload: dict) -> bool:
-        document = self._read()
         jti = payload.get("jti")
-        if jti and jti in document["revoked"]:
-            return True
         issued = float(payload.get("iat", 0))
-        for key in (str(payload.get("user_id")), ALL_USERS):
-            not_before = document["not_before"].get(key)
-            if not_before is not None and issued < not_before:
-                return True
-        return False
+        user_id = str(payload.get("user_id"))
+        try:
+            with self._connection() as db:
+                if jti and db.query(SessionRecord).filter(
+                    SessionRecord.session_id == str(jti),
+                    SessionRecord.scope == "token",
+                ).first() is not None:
+                    return True
+                bulk = db.query(SessionRecord).filter(SessionRecord.scope.in_(("user", "global"))).all()
+                for row in bulk:
+                    if row.not_before is None:
+                        continue
+                    if row.scope == "global" or str(row.user_id) == user_id:
+                        if issued < row.not_before:
+                            return True
+                return False
+        except SessionStoreUnavailableError:
+            raise
+        except Exception as exc:
+            raise SessionStoreUnavailableError("session backend unavailable while validating session") from exc
+
+    def prune(self) -> int:
+        """Remove expired revocation records; returns the number deleted."""
+        now = time.time()
+        try:
+            with self._connection() as db:
+                removed = self._prune(db, now)
+                db.commit()
+                return removed
+        except SessionStoreUnavailableError:
+            raise
+        except Exception as exc:
+            raise SessionStoreUnavailableError("session backend unavailable while pruning sessions") from exc
 
 
 session_store = SessionStore()

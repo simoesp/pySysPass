@@ -218,32 +218,40 @@ def test_api_tokens_cannot_use_session_endpoints(db_session, test_user):
     assert response.status_code in (400, 403)
 
 
-def test_session_store_is_shared_and_prunes(tmp_path):
-    path = tmp_path / "sessions.json"
-    worker_a, worker_b = SessionStore(path), SessionStore(path)
+def test_session_store_is_shared_and_prunes(db_session):
+    """Two stores on the same DB see each other's revocations (IMPL-017)."""
+    from app.models.session import Session as SessionRecord
+    from tests.conftest import TestingSessionLocal
+
+    worker_a = SessionStore(session_factory=TestingSessionLocal)
+    worker_b = SessionStore(session_factory=TestingSessionLocal)
     payload = {"jti": "abc", "user_id": 7, "iat": time.time()}
     assert worker_b.is_revoked(payload) is False
 
     worker_a.revoke_token("abc", time.time() + 60)
     assert worker_b.is_revoked(payload) is True
 
+    # An already-expired token is never persisted; a short-lived one is
+    # garbage-collected by a later write.
     worker_a.revoke_token("expired", time.time() - 1)
     worker_a.revoke_token("short", time.time() + 0.2)
     time.sleep(0.3)
     worker_a.revoke_token("later", time.time() + 60)
-    assert "expired" not in path.read_text()
-    assert "short" not in path.read_text()
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    stored = {row.session_id for row in db_session.query(SessionRecord).all()}
+    assert "expired" not in stored
+    assert "short" not in stored
 
     worker_a.revoke_user(8)
     assert worker_b.is_revoked({"jti": "z", "user_id": 8, "iat": time.time() - 5}) is True
     assert worker_b.is_revoked({"jti": "z", "user_id": 8, "iat": time.time() + 1}) is False
 
 
-def test_corrupt_session_store_does_not_lock_everyone_out(tmp_path):
+def test_corrupt_legacy_session_file_does_not_lock_everyone_out(tmp_path, db_session):
+    from tests.conftest import TestingSessionLocal
+
     path = tmp_path / "sessions.json"
     path.write_text("{not json")
-    store = SessionStore(path)
+    store = SessionStore(path, session_factory=TestingSessionLocal)
     assert store.is_revoked({"jti": "abc", "user_id": 1, "iat": time.time()}) is False
     store.revoke_token("abc", time.time() + 60)
     assert store.is_revoked({"jti": "abc", "user_id": 1, "iat": time.time()}) is True
