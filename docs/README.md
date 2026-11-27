@@ -21,6 +21,33 @@ This directory organizes the project documentation by topic so the main reposito
 - [project/feature-completion.md](project/feature-completion.md): implemented feature notes and historical delivery summary
 - [project/php-compatibility-checklist.md](project/php-compatibility-checklist.md): compatibility goals and parity checklist against sysPass PHP
 
+### Architecture
+
+- [adr/REGISTER.md](adr/REGISTER.md): ADR decision register with implementation and verification status per ADR
+- [adr/0015-deployment-architecture-and-infrastructure-requirements.md](adr/0015-deployment-architecture-and-infrastructure-requirements.md): deployment architecture and infrastructure requirements
+- [deployment.md](deployment.md): deployment guide
+
+### Glossary
+
+- [GLOSSARY.md](GLOSSARY.md): domain dictionary of concepts used across ADRs and documentation
+
+### Threat Model
+
+- [adr/0012-threat-model-and-trust-boundaries.md](adr/0012-threat-model-and-trust-boundaries.md): threat model, trust boundaries, and 40 categorized threats
+
+### Audit
+
+- [audit/](audit/): audit logging framework — schema, event dictionary, retention policy, incident response, alerting, query guide, compliance, access control
+
+### Runbooks
+
+- [runbooks/disaster-recovery.md](runbooks/disaster-recovery.md): disaster recovery procedures
+- [backup-recovery.md](backup-recovery.md): backup and offline recovery
+
+### Tests
+
+- [tests/authorization-test-matrix.md](tests/authorization-test-matrix.md): authorization test matrix
+
 ## Notes
 
 - `AGENTS.md` remains at the repository root because it is used as a tooling instruction file rather than reader-facing project documentation.

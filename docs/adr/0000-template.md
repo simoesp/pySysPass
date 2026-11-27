@@ -42,3 +42,20 @@
 - Links to related ADRs, issues, or PRs.
 - External standards or specifications.
 -->
+
+## Verified Implementation Deviations
+
+<!--
+- Any ways the shipped implementation diverges from this Decision, verified against code and tests.
+- Cite file:line and the confirming test for each deviation.
+- If none: "None - implementation matches the Decision."
+-->
+
+## Implementation Status
+
+<!--
+- Status: Implemented / Partially implemented / Not implemented
+- Evidence: test files or commands confirming the status
+- Verification: Verified / Partially verified / Not verified
+- Related tests: paths
+-->
