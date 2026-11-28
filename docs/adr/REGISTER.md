@@ -213,11 +213,11 @@ This register tracks all Architectural Decision Records for pySysPass.
 ### ADR-0018: API Versioning and Integration Compatibility
 - **Status:** Active
 - **Decision:** URI-based major versioning; PHP AuthToken action-ID compatibility matrix; service account HTTP surface (ADR-0010 completion); `X-Request-ID` correlation header; OpenAPI as the authoritative client contract; XML-RPC explicitly out of scope
-- **Implementation:** Partially implemented — 202 endpoints registered across 29 modules; PHP AuthToken auth and action scoping verified; service account HTTP router NOT registered (V-02); no deprecation headers (V-06); version metadata inconsistent (V-01)
+- **Implementation:** Partially implemented — 202 endpoints registered across 29 modules; PHP AuthToken auth and action scoping verified; service account HTTP router registered at /api/v1/service-accounts with service-token auth and vault credential endpoints (V-02, IMPL-025, 2026-11-28, unmerged on branch impl-025-service-account-router); no deprecation headers (V-06); version metadata inconsistent (V-01)
 - **Verification:** Discovery verified (V-01–V-08)
 - **Dependencies:** ADR-0002, ADR-0005, ADR-0009, ADR-0010, ADR-0015, ADR-0016, ADR-0017
 - **Outstanding Decisions:**
-  - Service account router registration and request/response schemas (V-02, IMPL-025)
+  - Service account router verification sign-off pending integration of the unmerged service-layer files (V-02, IMPL-025)
   - Single version source of truth `__version__` (V-01, IMPL-026)
   - `X-Request-ID` response header for audit correlation (IMPL-027)
   - Structured error contract (breaking — deferred until readiness review)

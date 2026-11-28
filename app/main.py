@@ -13,6 +13,7 @@ from app.api.v1 import (
     files, public_links, notifications, user_groups, user_profiles, security,
     config_settings, custom_fields, account_sharing, import_export, auth_tokens,
     security_logs, password_reset, ldap, item_presets, backup, plugins, audit,
+    service_accounts,
 )
 from app.services.readiness_service import run_readiness_checks
 from app.services.runtime_policy import get_policy
@@ -58,6 +59,10 @@ _AUDIT_ROUTES: list[tuple[str, re.Pattern, str, str]] = [
     ("PUT",    re.compile(r"^/api/v1/plugins/.+/config$"),       "plugin.config.update", "WARN"),
     ("POST",   re.compile(r"^/api/v1/import"),                   "import.run",           "WARN"),
     ("DELETE", re.compile(r"^/api/v1/audit-log$"),              "auditlog.clear",       "WARN"),
+    ("POST",   re.compile(r"^/api/v1/service-accounts$"),                  "service_account.create",       "INFO"),
+    ("DELETE", re.compile(r"^/api/v1/service-accounts/\d+$"),              "service_account.disable",      "INFO"),
+    ("POST",   re.compile(r"^/api/v1/service-accounts/\d+/tokens$"),       "service_account.token.create", "INFO"),
+    ("POST",   re.compile(r"^/api/v1/service-accounts/auth$"),              "service_account.auth",         "INFO"),
 ]
 
 
@@ -276,6 +281,7 @@ app.include_router(ldap.router, prefix="/api/v1", tags=["LDAP"])
 app.include_router(item_presets.router, prefix="/api/v1", tags=["Item Presets"])
 app.include_router(backup.router, prefix="/api/v1", tags=["Backup"])
 app.include_router(plugins.router, prefix="/api/v1", tags=["Plugins"])
+app.include_router(service_accounts.router, prefix="/api/v1", tags=["Service Accounts"])
 
 @app.exception_handler(SchemaMutationError)
 async def schema_mutation_exception_handler(request: Request, exc: SchemaMutationError):
