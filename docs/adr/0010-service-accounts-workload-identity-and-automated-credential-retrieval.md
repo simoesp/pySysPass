@@ -542,3 +542,47 @@ Tests must use a private keyring path (`SERVICE_VAULT_KEYRING_PATH` pointed at a
 - `app/core/service_vault_keyring` (keyring, DEK wrap/rotate)
 - `tests/conftest.py` `isolated_service_vault_state` (test isolation)
 - Coordinator decision on IMPL-010 (2026-11-27 05:2x WET)
+
+## 18. Owner decisions — GOV-002 (ratified 2026-11-28)
+
+The owner ratified these decisions on 2026-11-28. They supersede the unratified draft wording in PR #80 for GOV-002 only.
+
+### 18.1 Q1(a) — `SERVICE_VAULT_KEY` is mandatory when the persistent vault is enabled
+
+- Startup validation is explicit; a missing or invalid key stops startup with a remediation message.
+- There is **no insecure default and no silent key generation, under any condition.** No ephemeral or auto-generated replacement key may be created whether or not sealed contexts exist (this rules out a `Settings` default such as `_generated_secret()`).
+- There is no fallback to `SECRET_KEY` or `ENCRYPTION_KEY`. The key has its own lifecycle and versioning, mounted-file support and an optional external secret provider.
+- If existing contexts cannot be decrypted, the affected operations become unavailable. Startup never destroys or overwrites sealed contexts.
+- When the persistent vault is disabled, the key is optional.
+
+### 18.2 Q2 (modified a) — root secrets are separate from mutable keyring state
+
+Root secrets come from read-only sources: a mounted secret file, a Docker or Kubernetes/OpenShift secret volume, an environment variable (compatibility) or an optional external secret manager. They are **never written back.** Mutable keyring state is held behind the approved keyring storage abstraction, which has three backends: file (single instance), DB-wrapped (distributed) and read-only plus controlled redeployment. A shared writable volume is not a distributed backend until its locking and consistency are verified. The database never holds plaintext master or service key material. Root-key rotation and operational-key rotation are separate procedures.
+
+### 18.3 D-a — explicit key-source selection (resolves the §17.3 divergence)
+
+`SERVICE_VAULT_KEY_SOURCE` selects the authoritative root-key source.
+
+| Value | Meaning |
+|---|---|
+| `env` | `SERVICE_VAULT_KEY` from the environment or settings, including a mounted-file reference where supported |
+| `keyring` | The keyring's current master key |
+| unset | Allowed only when exactly one source is present |
+
+Rules:
+- If **both** an environment or settings key and a keyring are present and the source is unset, startup **refuses** to continue and names `SERVICE_VAULT_KEY_SOURCE` in the error.
+- The selected source is validated: present, readable, at least 32 bytes and, for a keyring, a valid current key. A failure is an error.
+- A keyring never silently overrides an environment key.
+- There is no fallback between sources, no ephemeral replacement key, and no destruction or rewriting of sealed contexts.
+
+This replaces the implicit order recorded in §17.3. §17.2's "no silent precedence override" is now enforced rather than aspirational. Implementation: SEC-DA, which follows IMPL-042.
+
+Migration: deployments that have only one source need no change. Deployments with both an environment key and a keyring file (including a keyring at a default path) must set `SERVICE_VAULT_KEY_SOURCE` before upgrading, or startup refuses. Nothing is decrypted with an unintended key.
+
+### 18.4 Master-password rotation (confirms §5 and §13)
+
+On master-password rotation, all affected service vault contexts are invalidated in the rotation transaction, fail closed. Service tokens and identities stay valid under the existing contract, and contexts must be re-established; a stale context is never usable. Audit events record the invalidation without secret material. Whether re-establishing needs a fresh provisioning grant is decided under GOV-002B.
+
+### 18.5 Open — AIRR §4 provisioning model (GOV-002B)
+
+Approving key storage does not settle cryptographic provisioning. The twelve §4 elements are decided under owner gate GOV-002B on the basis of the IMPL-044 proposal: provisioning authority, master-material acquisition, persisted authorization, context derivation from grants, renewal, absolute expiry, token revocation, identity disabling, master-password rotation, root-key rotation, restart recovery and compromise containment. Until GOV-002B is approved, no implementation may establish provisioning authority, renewal authorization or compromise-containment policy. Documented limitation: a service-specific key does not limit the blast radius if the global master password held in a decrypted context is exposed.
