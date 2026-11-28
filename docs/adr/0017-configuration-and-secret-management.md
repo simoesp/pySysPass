@@ -443,6 +443,20 @@ detectable, deterministic and recoverable.
 
 ---
 
+### GOV-002 — Service vault key configuration (ratified 2026-11-28)
+
+See ADR-0010 §18. Configuration surface:
+
+| Setting | Values | Required |
+|---|---|---|
+| `SERVICE_VAULT_KEY` | At least 32 bytes of key material (raw, base64 or 64-hex), or a mounted-file reference | When the persistent service vault is enabled and the source is `env` |
+| `SERVICE_VAULT_KEYRING_PATH` | Path to a read-only keyring file | When the source is `keyring` |
+| `SERVICE_VAULT_KEY_SOURCE` | `env`, `keyring` or unset | When both sources are present |
+
+- Startup validation covers `SERVICE_VAULT_KEY` and the selected source, which closes V-04 for the service vault.
+- `Settings` declares `SERVICE_VAULT_KEY: Optional[str] = None`. A generated default is prohibited (Q1(a)).
+- Migration: deployments with both sources must set `SERVICE_VAULT_KEY_SOURCE` before upgrading.
+
 ## References
 
 - `docs/adr/0002-bidirectional-database-interoperability-and-extension-isolation.md`: PHP config compatibility
