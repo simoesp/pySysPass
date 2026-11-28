@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.models.account import User
 from app.models.service_account import AuthTokenMetadata, ServiceAccount, ServiceVaultContext
+from app.schemas.service_account import ServiceAccountCreate
 from app.services.service_token_service import (
     ServiceTokenService,
     ServiceTokenError,
@@ -67,8 +68,16 @@ class ServiceAccountService:
     def __init__(self, db: Session):
         self.db = db
 
-    def create_service_account(self, service_account) -> dict:
-        """Create a service account from a ServiceAccountCreate schema."""
+    def create_service_account(self, service_account=None, **fields) -> dict:
+        """Create a service account from a ServiceAccountCreate schema.
+
+        The HTTP router calls this adapter with the validated request fields
+        as keyword arguments (ADR-0018 §3); direct/unit callers may pass the
+        ``ServiceAccountCreate`` schema itself. Accept both shapes so the
+        contract is exercised end-to-end rather than only via mocks.
+        """
+        if service_account is None:
+            service_account = ServiceAccountCreate(**fields)
         scopes = [s.value if hasattr(s, "value") else str(s) for s in (service_account.scopes or ["read"])]
         unknown = [s for s in scopes if s not in VALID_SCOPES]
         if unknown:
