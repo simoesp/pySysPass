@@ -3,7 +3,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-from app.core.config import settings, validate_production_settings
+from app.core.config import settings, validate_production_settings, _is_adopted_install
 from app.core.runtime_json_config import load_runtime_json_config
 from app.db.bootstrap import bootstrap_database_on_startup
 from app.db import base as db_base
@@ -96,7 +96,7 @@ async def lifespan(application: FastAPI):
     # IMPL-036: Generate salt on fresh install bootstrap; adopted installs
     # must already have SYSPASS_PASSWORD_SALT set (validated above).
     if not _is_adopted_install(settings):
-        from app.core.syspass_runtime_config import save_runtime_json_config, load_runtime_json_config
+        from app.core.runtime_json_config import save_runtime_json_config, load_runtime_json_config
         import secrets
         runtime = load_runtime_json_config()
         runtime.setdefault("compatibility", {})
