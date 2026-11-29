@@ -1,0 +1,36 @@
+name: Checkout pinned upstream sysPass PHP
+
+# Shallow-checkout the pinned sysPass 3.2.x sources (9d0e169) into
+# ../phpSysPass relative to this repository, so the compatibility tests that
+# skip when the upstream checkout is missing can EXECUTE in CI:
+# - tests/compatibility/test_schema_parity.py (vendored schema freshness)
+# - tests/test_import_export.py + tests/compatibility/test_bidirectional_interop.py
+#   (upstream KeePass fixture)
+# The same revision is pinned by the 'PHP reads Python writes (sysPass 9d0e169)'
+# job, so both fetch paths agree on what "upstream" is.
+
+description: Checkout nuxsmin/sysPass at the CI-pinned revision into ../phpSysPass
+inputs:
+  path:
+    description: Checkout location (relative to the workspace parent)
+    required: false
+    default: ../phpSysPass
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch the pinned sysPass sources
+      shell: bash
+      run: |
+        set -euo pipefail
+        dest="${{ inputs.path }}"
+        case "$dest" in
+          /*|*/../*) echo "unsupported checkout path: $dest" >&2; exit 2 ;;
+        esac
+        if [ -e "$dest/.git" ]; then
+          echo "$dest already checked out"
+          exit 0
+        fi
+        git init -q "$dest"
+        git -C "$dest" fetch -q --depth 1 https://github.com/nuxsmin/sysPass.git 9d0e169d2163897238877fb65130db47fe1ddcfa
+        git -C "$dest" checkout -q FETCH_HEAD

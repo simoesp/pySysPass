@@ -27,6 +27,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Upstream sysPass at the pinned revision (same 9d0e169 as the
+      # 'PHP reads Python writes' job) so the schema-freshness and KeePass
+      # fixture tests EXECUTE instead of skipping on a missing ../phpSysPass.
+      - uses: ./.github/actions/checkout-phpsyspass
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
@@ -36,7 +40,12 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python scripts/check-requirements-lock.py
       # Floor just under the measured 76% so coverage cannot silently regress.
-      - run: python -m pytest tests/ -q --cov=app --cov-report=term --cov-fail-under=75
+      - run: python -m pytest tests/ -q --cov=app --cov-report=term --cov-fail-under=75 --junitxml=/tmp/results.xml
+      - name: Emit CI failure annotations
+        if: failure()
+        run: python scripts/ci/annotate_failures.py
+        env:
+          RESULTS_XML: /tmp/results.xml
 
   frontend-build:
     name: Frontend tests + build (vitest / vite)
@@ -76,25 +85,95 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - run: pip install bandit pip-audit
+      - name: Install audit tools
+        id: prepare-step
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          { pip install bandit pip-audit && npm ci --legacy-peer-deps && (cd e2e && npm ci); } 2>&1 | tee /tmp/prepare.log
+      # Every scan runs even when an earlier one fails, so the full posture is
+      # visible; failures reach the check-run as annotations (job logs are
+      # unreachable under the host's default-deny egress).
       # Python static security lint (medium+ severity).
-      - run: bandit -r app/ -ll
-      # Fail on known-vulnerable Python dependencies.
-      - run: pip-audit -r requirements.txt
+      - run: set -o pipefail; bandit -r app/ -ll 2>&1 | tee /tmp/bandit.log
+        continue-on-error: true
+        id: bandit-step
+      # Fail on known-vulnerable Python dependencies (requirements.txt).
+      - run: set -o pipefail; pip-audit -r requirements.txt 2>&1 | tee /tmp/pip-audit-requirements.log
+        continue-on-error: true
+        id: pip-audit-requirements-step
       # Audit the exact hash-pinned set the backend image installs.
-      - run: pip-audit --disable-pip -r requirements.lock
+      - run: set -o pipefail; pip-audit --disable-pip -r requirements.lock 2>&1 | tee /tmp/pip-audit-lock.log
+        continue-on-error: true
+        id: pip-audit-lock-step
       # Fail on known-vulnerable frontend dependencies.
-      - run: npm audit --audit-level=high
+      - run: set -o pipefail; npm audit --audit-level=high 2>&1 | tee /tmp/npm-audit-frontend.log
         working-directory: frontend
-      - run: npm audit --audit-level=high
+        continue-on-error: true
+        id: npm-audit-frontend-step
+      - run: set -o pipefail; npm audit --audit-level=high 2>&1 | tee /tmp/npm-audit-e2e.log
         working-directory: e2e
+        continue-on-error: true
+        id: npm-audit-e2e-step
       # Secrets scan across the full history (fetch-depth: 0 above), using
       # the repo's .gitleaks.toml allowlist for known sample/test data.
       - run: >-
+          set -o pipefail;
           docker run --rm -v "${{ github.workspace }}:/repo"
           zricethezav/gitleaks:latest detect
           --source=/repo --config=/repo/.gitleaks.toml
-          --gitleaks-ignore-path=/repo/.gitleaksignore --redact
+          --gitleaks-ignore-path=/repo/.gitleaksignore
+          --redact 2>&1 | tee /tmp/gitleaks.log
+        continue-on-error: true
+        id: gitleaks-step
+      # Surface each failed scan's tail as annotations (key/token values masked).
+      - name: Annotate tool installation failure
+        if: steps.prepare-step.outcome == 'failure'
+        run: python scripts/ci/annotate_failures.py
+        env:
+          STEP_LOG: /tmp/prepare.log
+      - name: Annotate bandit failure
+        if: steps.bandit-step.outcome == 'failure'
+        run: python scripts/ci/annotate_failures.py
+        env:
+          STEP_LOG: /tmp/bandit.log
+      - name: Annotate pip-audit (requirements.txt) failure
+        if: steps.pip-audit-requirements-step.outcome == 'failure'
+        run: python scripts/ci/annotate_failures.py
+        env:
+          STEP_LOG: /tmp/pip-audit-requirements.log
+      - name: Annotate pip-audit (requirements.lock) failure
+        if: steps.pip-audit-lock-step.outcome == 'failure'
+        run: python scripts/ci/annotate_failures.py
+        env:
+          STEP_LOG: /tmp/pip-audit-lock.log
+      - name: Annotate npm audit (frontend) failure
+        if: steps.npm-audit-frontend-step.outcome == 'failure'
+        run: python scripts/ci/annotate_failures.py
+        env:
+          STEP_LOG: /tmp/npm-audit-frontend.log
+      - name: Annotate npm audit (e2e) failure
+        if: steps.npm-audit-e2e-step.outcome == 'failure'
+        run: python scripts/ci/annotate_failures.py
+        env:
+          STEP_LOG: /tmp/npm-audit-e2e.log
+      - name: Annotate gitleaks failure
+        if: steps.gitleaks-step.outcome == 'failure'
+        run: python scripts/ci/annotate_failures.py
+        env:
+          STEP_LOG: /tmp/gitleaks.log
+      # Fail the job if any security scan step found issues (the full posture
+      # above stays visible because none of them aborts the job early).
+      - name: Fail job if security scans failed
+        if: |
+          steps.prepare-step.outcome == 'failure' ||
+          steps.bandit-step.outcome == 'failure' ||
+          steps.pip-audit-requirements-step.outcome == 'failure' ||
+          steps.pip-audit-lock-step.outcome == 'failure' ||
+          steps.npm-audit-frontend-step.outcome == 'failure' ||
+          steps.npm-audit-e2e-step.outcome == 'failure' ||
+          steps.gitleaks-step.outcome == 'failure'
+        run: exit 1
 
   backend-tests-mysql:
     name: Backend tests on canonical MySQL 8
@@ -124,7 +203,12 @@ jobs:
         env:
           PYSYSPASS_SUITE_MYSQL_URL: "mysql+pymysql://root:root@127.0.0.1:3306/"
           PYSYSPASS_MYSQL_TEST_URL: "mysql+pymysql://root:root@127.0.0.1:3306/"
-        run: python -m pytest tests/ -q -rs
+        run: python -m pytest tests/ -q -rs --junitxml=/tmp/results-mysql.xml
+      - name: Emit CI failure annotations
+        if: failure()
+        run: python scripts/ci/annotate_failures.py
+        env:
+          RESULTS_XML: /tmp/results-mysql.xml
 
   e2e-browser:
     name: Browser acceptance tests (Playwright)
@@ -177,10 +261,22 @@ jobs:
             b3046617b51656999fe7e277a1ec4a4d7e374732
           git -C /tmp/authenticator checkout -q FETCH_HEAD
       # Official sysPass 3.2.11 installed by its own installer; pySysPass joins
-      # the PHP-created database with the same password salt.
-      - run: scripts/php-interop-stack.sh up
+      # the PHP-created database with the same password salt. The stack script's
+      # output is mirrored to a file so a failure reaches the check-run as
+      # annotations (logs on *.blob.core.windows.net are egress-blocked).
+      - name: Start PHP interop stack
+        run: set -o pipefail; scripts/php-interop-stack.sh up 2>&1 | tee /tmp/php-interop-up.log
+        continue-on-error: true
         env:
           AUTHENTICATOR_DIR: /tmp/authenticator
+      - name: Annotate PHP interop stack failure
+        if: failure()
+        run: python scripts/ci/annotate_failures.py
+        env:
+          STEP_LOG: /tmp/php-interop-up.log
+      - name: Report PHP interop stack failure
+        if: failure()
+        run: exit 1
       - run: npm ci
         working-directory: e2e
       - run: npx playwright install --with-deps chromium
@@ -235,7 +331,14 @@ jobs:
             docker run --rm -i -v /tmp/upstream:/upstream:ro -v ${{ github.workspace }}/scripts:/scripts:ro
             ${{ env.PHP_IMAGE }} php /scripts/verify-python-writes.php /upstream/syspass /upstream/defuse
             /upstream/authenticator
-        run: python -m pytest -q -rs tests/compatibility/test_php_reverse_roundtrip.py
+          PYSYSPASS_PHP_VERIFY_LOG: /tmp/php-verify.log
+        run: python -m pytest -q -rs tests/compatibility/test_php_reverse_roundtrip.py --junitxml=/tmp/results-php-reverse.xml
+      - name: Emit CI failure annotations
+        if: failure()
+        run: python scripts/ci/annotate_failures.py
+        env:
+          RESULTS_XML: /tmp/results-php-reverse.xml
+          STEP_LOG: /tmp/php-verify.log
 
   compat-mysql:
     name: Schema bootstrap on MySQL 8 (PHP compatibility)
@@ -295,15 +398,41 @@ jobs:
         run: python -m pytest -q -rs tests/test_mysql_account_references.py tests/test_mysql_readiness.py
       - name: Build recovery container
         run: docker build -t pysyspass-recovery:ci .
+      # Synthetic backup keyrings (encryption, signing, verification) for the
+      # mandatory-encryption rehearsal (IMPL-028). Generated per run, never
+      # committed, and never printed to the log.
+      - name: Generate synthetic backup keyrings for CI rehearsal
+        run: python scripts/ci/generate_ci_keyrings.py /tmp/ci-keyring
       - name: Rehearse database and mounted runtime recovery
         run: |
           docker volume create recovery-ci-data
+          set -o pipefail
           docker run --rm --network host \
             -v recovery-ci-data:/app/data \
             -v "$PWD/scripts:/app/scripts:ro" \
+            -v /tmp/ci-keyring:/app/config/keyring:ro \
             -e DATABASE_URL -e SQLALCHEMY_SCHEMA_GUARD -e DEBUG=false \
             -e ALLOW_DISPOSABLE_RECOVERY_TEST=yes -e PYTHONPATH=/app \
-            pysyspass-recovery:ci python scripts/check-backup-recovery.py
+            -e BACKUP_KEYRING_PATH=/app/config/keyring/backup-keyring.json \
+            -e BACKUP_SIGNING_KEYRING=/app/config/keyring/backup-signing-keyring.json \
+            -e BACKUP_VERIFICATION_KEYRING=/app/config/keyring/backup-verification-keyring.json \
+            pysyspass-recovery:ci python scripts/check-backup-recovery.py 2>&1 | tee /tmp/recovery.log
+        continue-on-error: true
+        id: recovery-rehearsal-step
+      # The rehearsal's failure detail reaches the check-run as annotations
+      # before the job re-arms; annotations + gate both run in every case.
+      - name: Annotate recovery rehearsal failure
+        if: steps.recovery-rehearsal-step.outcome == 'failure'
+        run: |
+          python scripts/ci/annotate_failures.py
+          mkdir -p /tmp/ci-step-failed && touch /tmp/ci-step-failed/recovery
+        env:
+          STEP_LOG: /tmp/recovery.log
+      # If the rehearsal failed, the remaining steps still run (full posture),
+      # so re-arm the job right after the annotation step; cleanup below uses
+      # if: always() and still executes.
+      - name: Fail job if the recovery rehearsal failed
+        run: test -z "$(ls /tmp/ci-step-failed 2>/dev/null)" || exit 1
       # The runtime image must stay non-root and free of local state/tooling.
       - name: Verify hardened backend image
         run: |

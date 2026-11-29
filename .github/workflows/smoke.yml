@@ -1,0 +1,21 @@
+name: Smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Minimal smoke that the checkout-phpsyspass composite action loads and runs.
+  checkout-smoke:
+    name: phpSysPass checkout action smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/checkout-phpsyspass
+      - name: Verify the pinned upstream checkout
+        run: |
+          test -d ../phpSysPass/schemas
+          test -f ../phpSysPass/tests/res/import/data_keepass.xml
+          git -C ../phpSysPass rev-parse HEAD | grep -q ^9d0e169d2163897238877fb65130db47fe1ddcfa

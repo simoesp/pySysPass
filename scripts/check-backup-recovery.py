@@ -24,6 +24,20 @@ def main():
     service = BackupService()
     backup = service.create_full_backup(url)
     assert backup["db_included"] and backup["data_included"]
+    # ADR-0013/IMPL-028: the rehearsal must prove mandatory encryption stayed
+    # on and the manifest was signed (keyrings come from the CI-generated
+    # synthetic set; nothing secret is printed).
+    import json
+    import zipfile
+
+    from app.core import backup_crypto
+
+    archive = Path(backup["path"])
+    with zipfile.ZipFile(archive) as zf:
+        manifest = json.loads(zf.read(backup_crypto.MANIFEST_NAME))
+    assert manifest.get("encrypted") is True, "rehearsal backup must be encrypted"
+    assert manifest.get("signature") and manifest.get("signing_key_id"), \
+        "rehearsal backup manifest must carry an Ed25519 signature"
     with engine.begin() as connection:
         connection.execute(text("UPDATE Category SET name='recovery-after' WHERE name='recovery-before'"))
     engine.dispose()
