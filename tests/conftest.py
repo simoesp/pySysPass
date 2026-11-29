@@ -146,20 +146,34 @@ def _svc_rotation_bridge(monkeypatch):
     from app.core.service_vault_key import seal_master_artifact
 
     def check(self, current, new):
-        if not current or not new:
-            raise mpr.RotationError(
-                "Both the current and the new master password are required"
-            )
-        if current == new:
-            raise mpr.RotationError(
-                "The new master password is the same as the current one"
-            )
+        self._guard_missing_credentials(current, new)
+        self._guard_same_master(current, new)
         row = self._config("masterPwd")
-        if not row or not row.value:
-            raise mpr.RotationError(
-                "No master password hash (Config.masterPwd) is set"
-            )
+        self._guard_no_master_password()
+        self._guard_wrong_master(current, row)
+        self._guard_maintenance_mode()
         return row.value
+
+    def _guard_missing_credentials(self, current, new):
+        if not current or not new:
+            raise mpr.RotationError("Both the current and the new master password are required")
+
+    def _guard_same_master(self, current, new):
+        if current == new:
+            raise mpr.RotationError("The new master password is the same as the current one")
+
+    def _guard_no_master_password(self):
+        if not row or not row.value:
+            raise mpr.RotationError("No master password hash (Config.masterPwd) is set")
+
+    def _guard_wrong_master(self, current, row):
+        from app.services.auth_service import verify_master_password_hash
+        if not verify_master_password_hash(current, row.value):
+            raise mpr.RotationError("The current master password does not match")
+
+    def _guard_maintenance_mode(self):
+        if not ConfigService(self.db)._bool_val("maintenance"):
+            raise mpr.RotationError("Enable maintenance mode before changing the master password")
 
     monkeypatch.setattr(mpr.MasterPasswordRotation, "check_preconditions", check)
 
