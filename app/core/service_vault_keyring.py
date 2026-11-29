@@ -112,6 +112,9 @@ def _first_usable_default_path() -> Path:
 _keyring_cache: Optional[dict] = None
 _keyring_lock = threading.Lock()
 _keyring_path_cache: Optional[Path] = None
+#: True when the cached path came from an explicit argument or
+#: SERVICE_VAULT_KEYRING_PATH (strict loading); False for default-chain paths.
+_keyring_path_explicit: bool = False
 
 
 class ServiceVaultKeyringError(RuntimeError):
@@ -154,19 +157,21 @@ def _keyring_path(explicit: Optional[str] = None) -> Path:
     non-destructively, so unprivileged processes never hit an unwritable
     default (T-CFG-05).
     """
-    global _keyring_path_cache
+    global _keyring_path_cache, _keyring_path_explicit
     if _keyring_path_cache is not None:
         return _keyring_path_cache
 
     candidate = explicit or os.environ.get(KEYRING_ENV)
     if candidate:
         _keyring_path_cache = Path(candidate)
+        _keyring_path_explicit = True
         return _keyring_path_cache
 
     # No explicit configuration - pick the first usable default path for
     # creation, but this path is NOT considered "configured" for
     # keyring_configured().
     _keyring_path_cache = _first_usable_default_path()
+    _keyring_path_explicit = False
     return _keyring_path_cache
 
 
@@ -255,20 +260,38 @@ def _decode_key(key_id: str, key_data: dict, *, path: Path) -> bytes:
 
 
 def _get_keyring() -> dict:
-    """Get the cached keyring, loading if necessary."""
+    """Get the cached keyring, loading if necessary.
+
+    With an explicit path (argument or ``SERVICE_VAULT_KEYRING_PATH``) the
+    load is strict: a missing file raises :class:`ServiceVaultKeyMissing`
+    and an unreadable/key-less file raises :class:`ServiceVaultKeyUnreadable`.
+    With no explicit configuration the default candidate chain is scanned
+    and a file that exists but holds no key material is treated as *not
+    configured* — skipped, so a stray partial keyring at a shared default
+    location can never poison later loads (IMPL-042 review round 1).
+    """
     global _keyring_cache
     with _keyring_lock:
         if _keyring_cache is not None:
             return _keyring_cache
-        path = _keyring_path()
-        if not path.is_file():
-            raise ServiceVaultKeyMissing(
-                "No service vault keyring configured: set "
-                f"{KEYRING_ENV} to a keyring file (checked "
-                f"{', '.join(str(p) for p in default_keyring_candidates())})"
-            )
-        _keyring_cache = _load_keyring(path)
-        return _keyring_cache
+        if _keyring_path_explicit or os.environ.get(KEYRING_ENV):
+            path = _keyring_path()
+            if not path.is_file():
+                raise ServiceVaultKeyMissing(
+                    "No service vault keyring configured: set "
+                    f"{KEYRING_ENV} to a keyring file (checked {path})"
+                )
+            _keyring_cache = _load_keyring(path)
+            return _keyring_cache
+        for candidate in default_keyring_candidates():
+            if candidate.is_file() and _file_has_key_material(candidate):
+                _keyring_cache = _load_keyring(candidate)
+                return _keyring_cache
+        raise ServiceVaultKeyMissing(
+            "No service vault keyring configured: set "
+            f"{KEYRING_ENV} to a keyring file (checked "
+            f"{', '.join(str(p) for p in default_keyring_candidates())})"
+        )
 
 
 def current_master_key(keyring_path: Optional[str] = None) -> tuple[str, bytes]:
@@ -284,16 +307,19 @@ def current_master_key(keyring_path: Optional[str] = None) -> tuple[str, bytes]:
     """
     if keyring_path:
         # Temporarily override cache
-        global _keyring_path_cache, _keyring_cache
+        global _keyring_path_cache, _keyring_cache, _keyring_path_explicit
         old_path = _keyring_path_cache
         old_cache = _keyring_cache
+        old_explicit = _keyring_path_explicit
         _keyring_path_cache = Path(keyring_path)
+        _keyring_path_explicit = True
         _keyring_cache = None
         try:
             return _current_master_key_impl()
         finally:
             _keyring_path_cache = old_path
             _keyring_cache = old_cache
+            _keyring_path_explicit = old_explicit
     try:
         return _current_master_key_impl()
     except ServiceVaultKeyMissing:
@@ -334,16 +360,19 @@ def _master_key_for_id_impl(key_id: str) -> bytes:
 def master_key_for_id(key_id: str, keyring_path: Optional[str] = None) -> bytes:
     """Return the master key stored under key_id (historical keys stay usable)."""
     if keyring_path:
-        global _keyring_path_cache, _keyring_cache
+        global _keyring_path_cache, _keyring_cache, _keyring_path_explicit
         old_path = _keyring_path_cache
         old_cache = _keyring_cache
+        old_explicit = _keyring_path_explicit
         _keyring_path_cache = Path(keyring_path)
+        _keyring_path_explicit = True
         _keyring_cache = None
         try:
             return _master_key_for_id_impl(key_id)
         finally:
             _keyring_path_cache = old_path
             _keyring_cache = old_cache
+            _keyring_path_explicit = old_explicit
     return _master_key_for_id_impl(key_id)
 
 
@@ -355,16 +384,19 @@ def _list_master_key_versions_impl() -> list[str]:
 def list_master_key_versions(keyring_path: Optional[str] = None) -> list[str]:
     """List all master key versions in the keyring."""
     if keyring_path:
-        global _keyring_path_cache, _keyring_cache
+        global _keyring_path_cache, _keyring_cache, _keyring_path_explicit
         old_path = _keyring_path_cache
         old_cache = _keyring_cache
+        old_explicit = _keyring_path_explicit
         _keyring_path_cache = Path(keyring_path)
+        _keyring_path_explicit = True
         _keyring_cache = None
         try:
             return _list_master_key_versions_impl()
         finally:
             _keyring_path_cache = old_path
             _keyring_cache = old_cache
+            _keyring_path_explicit = old_explicit
     return _list_master_key_versions_impl()
 
 
@@ -423,7 +455,10 @@ def init_keyring(key_id: str = "v1", keyring_path: Optional[str] = None) -> dict
 def rotate_master_key(key_id: str, keyring_path: Optional[str] = None) -> dict:
     """Add a new current master key version, retaining old versions."""
     path = Path(keyring_path) if keyring_path else _keyring_path()
-    data = _get_keyring() if path.is_file() else {"current": None, "keys": {}, "service_deks": {}}
+    try:
+        data = _get_keyring() if path.is_file() else {"current": None, "keys": {}, "service_deks": {}}
+    except ServiceVaultKeyMissing:
+        data = {"current": None, "keys": {}, "service_deks": {}}
 
     if not _KEY_ID_PATTERN.match(key_id):
         raise ServiceVaultKeyUnreadable(f"Invalid key id {key_id!r}")
@@ -575,7 +610,11 @@ def provision_service_dek(
     Returns info about the provisioned DEK.
     """
     path = Path(keyring_path) if keyring_path else _keyring_path()
-    data = _get_keyring() if path.is_file() else {"current": None, "keys": {}, "service_deks": {}}
+    try:
+        data = _get_keyring() if path.is_file() else {"current": None, "keys": {}, "service_deks": {}}
+    except ServiceVaultKeyMissing:
+        # A stray key-less file at a default path counts as "not configured".
+        data = {"current": None, "keys": {}, "service_deks": {}}
 
     # Determine which master key to use
     if master_key_id is None:
@@ -606,7 +645,12 @@ def provision_service_dek(
     }
     data["service_deks"][service_id]["current_version"] = dek_version
 
-    _save_keyring(path, data)
+    if data.get("keys") or keyring_path or os.environ.get(KEYRING_ENV):
+        _save_keyring(path, data)
+    # Otherwise the keyring is ambient (default path, no explicit config) and
+    # holds no master key: never persist a key-less keyring file to a shared
+    # default location — later loads must treat it as "not configured"
+    # (IMPL-042 review round 1).
 
     return {
         "service_id": service_id,
