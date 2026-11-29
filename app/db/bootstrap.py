@@ -9,7 +9,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 from app.core.config import settings
-from app.db.base import engine
+from app.db.base import engine, schema_ddl_authorization
 from app.db.schema_lock import schema_mutation_lock
 
 logger = logging.getLogger(__name__)
@@ -189,34 +189,49 @@ def execute_schema_statements(
     :func:`schema_mutation_lock`) DDL runs on it; the caller owns the
     connection's lifecycle.  Otherwise a raw connection is opened for the
     call (backward-compatible entry point used directly by tests).
+
+    The schema guard (app/db/base.py) is an engine-level
+    ``before_cursor_execute`` listener, and the coordinated lock holds a
+    connection of that same engine while the DDL runs.  Since IMPL-035
+    moved bootstrap DDL onto the lock connection, the guard - armed by
+    default - rejects the first ``CREATE TABLE`` with SchemaMutationError,
+    so a container starting on a virgin database with
+    ``AUTO_INIT_DB_ON_STARTUP=true`` never boots (the Playwright e2e stack
+    died exactly here).  The guard protects the *runtime* path, never
+    authorized initialization (ADR-0016), so this function - the authorized
+    DDL executor, used only by bootstrap and Alembic - claims the guard's
+    per-thread DDL authorization for the duration of its statements.  The
+    guard setting stays on, the listener stays attached, and any DDL issued
+    outside this call (or on another thread) still fails closed.
     """
     owns_connection = connection is None
     if owns_connection:
         connection = engine_obj.raw_connection()
     assert connection is not None
-    if isinstance(connection, Connection):
-        # SQLAlchemy 2.x Connection (e.g. the lock-holding connection from
-        # schema_mutation_lock): it has no .cursor(); run driver SQL on it.
+    with schema_ddl_authorization(connection):
+        if isinstance(connection, Connection):
+            # SQLAlchemy 2.x Connection (e.g. the lock-holding connection from
+            # schema_mutation_lock): it has no .cursor(); run driver SQL on it.
+            try:
+                for statement in statements:
+                    connection.exec_driver_sql(statement)
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            return
+        cursor = connection.cursor()
         try:
             for statement in statements:
-                connection.exec_driver_sql(statement)
+                cursor.execute(statement)
             connection.commit()
         except Exception:
             connection.rollback()
             raise
-        return
-    cursor = connection.cursor()
-    try:
-        for statement in statements:
-            cursor.execute(statement)
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        if owns_connection:
-            connection.close()
+        finally:
+            cursor.close()
+            if owns_connection:
+                connection.close()
 
 
 def _view_name(statement: str) -> str | None:

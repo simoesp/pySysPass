@@ -1,4 +1,6 @@
+import contextlib
 import os
+import threading
 
 from sqlalchemy import create_engine
 from sqlalchemy import event
@@ -84,12 +86,83 @@ def _schema_guard_enabled() -> bool:
     return bool(settings.SQLALCHEMY_SCHEMA_GUARD)
 
 
+_schema_ddl_local = threading.local()
+
+
+@contextlib.contextmanager
+def schema_ddl_authorization(connection=None):
+    """Authorize schema DDL issued by an initialization path (bootstrap, Alembic).
+
+    The guard (``prevent_schema_mutations`` below) honours this claim only
+    for the *exact connection pool entry* passed in, for as long as the
+    context is open on the claiming thread.  Runtime sessions use different
+    connections and keep failing closed on DDL; the ``SQLALCHEMY_SCHEMA_GUARD``
+    setting is never toggled and the engine listener is never removed, so
+    nothing outside the authorized executor can inherit the bypass.  The
+    claim is re-checked on every statement (not latched), restored on exit
+    even on failure, and nests.  *connection* may be an
+    ``sqlalchemy.Connection`` or a raw DBAPI connection (the legacy test
+    entry point of ``execute_schema_statements``); the guard resolves the
+    pool entry on both sides so the two forms never confuse each other.
+    """
+    key = _guard_connection_key(connection)
+    stack = getattr(_schema_ddl_local, "stack", None)
+    if stack is None:
+        stack = _schema_ddl_local.stack = []
+    stack.append(key)
+    try:
+        yield
+    finally:
+        stack.pop()
+        if not stack:
+            _schema_ddl_local.stack = []
+
+
+def _guard_connection_key(connection):
+    """Identity of *connection* stable across SQLAlchemy/DBAPI views.
+
+    SQLAlchemy fires the event with its ``Connection`` for ORM text/
+    ``exec_driver_sql`` paths and with the raw DBAPI connection (the
+    ``Connection`` proxy's ``connection`` attribute) for
+    ``engine.raw_connection()`` users; both must map to the same claim key
+    for the same underlying pool entry.
+    """
+    if connection is None:
+        return None
+    try:
+        from sqlalchemy.engine import Connection as _SAConnection
+
+        if isinstance(connection, _SAConnection):
+            inner = connection.connection
+            if inner is not None:
+                return inner
+    except Exception:
+        pass
+    return connection
+
+
+def _schema_ddl_permitted(conn) -> bool:
+    """Whether *conn* is currently running under a schema-DDL authorization."""
+    stack = getattr(_schema_ddl_local, "stack", None)
+    if not stack:
+        return False
+    claimed = [_guard_connection_key(entry) for entry in stack]
+    return _guard_connection_key(conn) in claimed and _guard_connection_key(conn) is not None
+
+
 def prevent_schema_mutations(conn, cursor, statement, parameters, context, executemany):
     """Block PHP-owned schema changes attempted through a SQLAlchemy connection."""
     if not _schema_guard_enabled():
         return
 
     if SCHEMA_STATEMENT_RE.match(statement):
+        if _schema_ddl_permitted(conn):
+            # This exact connection is running an authorized
+            # initialization statement stream (bootstrap / Alembic via
+            # app.db.bootstrap.execute_schema_statements).  The guard
+            # remains in force for every other caller: the runtime still
+            # fails closed on DDL.
+            return
         raise SchemaMutationError(
             "SQLAlchemy schema-guard mode is enabled; refusing database schema change."
         )
