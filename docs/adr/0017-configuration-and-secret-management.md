@@ -57,7 +57,7 @@ The following findings were verified against the codebase and represent deviatio
 | **V-05** | No `SECRET_KEY_PREVIOUS` or `ENCRYPTION_KEY_PREVIOUS` fields — the overlapping validity window (Layer 5 rotation) described in §5 is proposed but not implemented. Rotating `SECRET_KEY` immediately invalidates all outstanding JWTs. | Medium | Gap |
 | **V-06** | `SECRET_KEY` and `ENCRYPTION_KEY` default to `_generated_secret()` (random 48-byte token) when not explicitly set. In development with `DEBUG=true`, this is fine. In production, `validate_production_settings` correctly rejects auto-generated values. This is working as designed. | — | Verified ✓ |
 | **V-07** | `SYSPASS_PASSWORD_SALT` is not validated at startup — an empty value is accepted. But `defuse_compat.py` uses it to construct the PHP-compatible user encryption key `(loginPass + loginUser + passwordSalt).strip()`. A missing salt makes all PHP-created `User.mPass` values undecryptable. The runtime JSON config (`syspass_runtime_config.py`) can supply it from PHP's `config.xml` or serialized cache; this fallback is the current mechanism. | Medium | Partially mitigated |
-| **V-08** | `SERVICE_VAULT_KEY` is validated at the point of use (`service_vault_crypto.py`) via fail-closed check, not at startup. If service accounts are deployed but `SERVICE_VAULT_KEY` is unset, failures are deferred to the first API call rather than caught at startup. | Medium | Gap |
+| **V-08** | `SERVICE_VAULT_KEY` is validated at the point of use (`service_vault_crypto.py`) via fail-closed check, not at startup. If service accounts are deployed but `SERVICE_VAULT_KEY` is unset, failures are deferred to the first API call rather than caught at startup. | Medium | Partially mitigated by D-a (§4.1): in production, startup now validates the selected key source (`env`/`keyring`) — presence, readability, ≥32 bytes, valid current keyring key — and refuses ambiguous dual-source configurations; with no source present the vault is disabled and the key stays optional |
 
 **Precedence layers confirmed implemented:**
 
@@ -210,6 +210,20 @@ class Settings(BaseSettings):
 - Add `secrets` check: validates secret provider health, key age warnings
 - Add `configuration` check: validates all production settings + secret freshness
 - Probe returns `ready: false` with specific check failures (no sensitive data)
+
+### 4.1 `SERVICE_VAULT_KEY_SOURCE` — service vault key source selection (owner decision D-a, 2026-11-28)
+
+The service vault key may come from two sources: the `SERVICE_VAULT_KEY` environment variable / `Settings` field (`'env'`), or the service vault keyring's current master key (`'keyring'`). Decision D-a makes the selection explicit instead of implicit:
+
+- **Supported values:** `SERVICE_VAULT_KEY_SOURCE=env`, `SERVICE_VAULT_KEY_SOURCE=keyring`, or unset. Any other value is a startup error.
+- **Unset + exactly one source present:** that source is used.
+- **Unset + BOTH sources present:** startup is **refused** in production (`validate_production_settings`) with a remediation message naming `SERVICE_VAULT_KEY_SOURCE`. Point-of-use resolution (`resolve_service_vault_key`) fails closed the same way.
+- **Selected source is validated:** present, readable, ≥ 32 bytes of key material and, for a keyring, a valid current master key. A failure of the selected source is an error — there is never a fallback to the other source and never an ephemeral/generated key.
+- **Vault disabled** (neither source present): the key is optional; startup does not require it.
+- **Migration:** deployments that have BOTH `SERVICE_VAULT_KEY` and a keyring configured must set `SERVICE_VAULT_KEY_SOURCE` to `'env'` or `'keyring'` before upgrading, or startup will refuse with the remediation. Deployments with only one source need no change.
+- Mounted-file secrets for `SERVICE_VAULT_KEY` (Layer 1, `/run/secrets/…`) are **not** currently supported (see V-02); the `'env'` source reads the environment/settings value only.
+
+Implemented in `app/core/service_vault_crypto.py` (`select_service_vault_key_source`, `resolve_service_vault_key`, `validate_service_vault_key_source`), `app/core/service_vault_keyring.keyring_current_master`, and `app/core/config.validate_production_settings`; setting field `Settings.SERVICE_VAULT_KEY_SOURCE`. Verified by `tests/test_service_vault_key_source_selection.py`.
 
 ### 5. Key Rotation Implementation
 

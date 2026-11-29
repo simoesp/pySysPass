@@ -495,12 +495,13 @@ IMPL-013/IMPL-014 implemented a versioned service vault keyring with per-service
 - `SERVICE_VAULT_KEY` from environment or settings is authoritative when no keyring is explicitly configured.
 - A keyring is additive and opt-in only: it is used only when explicitly configured (`SERVICE_VAULT_KEYRING_PATH` or a keyring file at a default path), and it must not silently override `SERVICE_VAULT_KEY`.
 - No silent precedence override: the resolution order and which source won must be observable, not implicit.
+- **Resolved by owner decision D-a (2026-11-28):** precedence between the two sources is never implicit. The new setting `SERVICE_VAULT_KEY_SOURCE` (`'env'` | `'keyring'` | unset) selects the authoritative source explicitly. Unset with exactly one source present selects that source; unset with BOTH sources present is a configuration error (startup refuses, naming `SERVICE_VAULT_KEY_SOURCE`). The selected source is validated (present, readable, ≥ 32 bytes, valid current keyring key) and a failure of the selected source is an error — never a fallback to the other source, never an ephemeral key. With no source present at all the vault is disabled and the key is optional.
 
 ### 17.3 Implemented resolution order (observed in code)
 
-`app/core/service_vault_crypto.resolve_service_vault_key()` resolves: explicit `key` override → keyring current master key (when a keyring file exists and is readable) → settings `SERVICE_VAULT_KEY` → environment `SERVICE_VAULT_KEY`.
+`app/core/service_vault_crypto.resolve_service_vault_key()` resolves: explicit `key` override → the source named by `SERVICE_VAULT_KEY_SOURCE` (`'env'` = settings/environment `SERVICE_VAULT_KEY`, `'keyring'` = the keyring's current master key) →, when `SERVICE_VAULT_KEY_SOURCE` is unset, the single present source.
 
-**Divergence (unresolved — recorded explicitly, not silently reconciled):** the implementation gives an existing keyring file precedence over `SERVICE_VAULT_KEY`, i.e. a silent precedence override contrary to the decision in 17.2. Owner: IMPL-010 / key-hierarchy owner. Verification status: Not Verified (see 17.6).
+**Divergence RESOLVED by owner decision D-a (2026-11-28):** the earlier implementation gave an existing keyring file silent precedence over `SERVICE_VAULT_KEY`, contrary to the decision in 17.2. Under D-a the new setting `SERVICE_VAULT_KEY_SOURCE` selects the source explicitly; when both sources are present and it is unset, **startup validation refuses** with a remediation naming `SERVICE_VAULT_KEY_SOURCE` (point-of-use `resolve_service_vault_key` keeps the legacy keyring-first order so sealed contexts stay openable, but a production deployment in that state cannot start). Implemented in `select_service_vault_key_source` / `resolve_service_vault_key` / `validate_service_vault_key_source` (`app/core/service_vault_crypto.py`) and enforced at startup in `app/core/config.validate_production_settings`. Verified by `tests/test_service_vault_key_source_selection.py` (17 tests).
 
 ### 17.4 Before / After
 

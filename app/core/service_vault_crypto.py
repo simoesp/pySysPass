@@ -32,6 +32,7 @@ from app.core.service_vault_keyring import (
     ServiceVaultKeyUnreadable,
     current_master_key,
     get_service_dek,
+    keyring_current_master,
     master_key_for_id,
     provision_service_dek,
     rewrap_all_service_deks,
@@ -42,6 +43,14 @@ from app.core.service_vault_keyring import (
 SERVICE_VAULT_KEY_INFO = b"service_vault_key_v1"
 SERVICE_VAULT_CONTEXT_VERSION = 1
 SERVICE_VAULT_KEY_ENV = "SERVICE_VAULT_KEY"
+SERVICE_VAULT_KEY_SOURCE_ENV = "SERVICE_VAULT_KEY_SOURCE"
+#: Supported values for SERVICE_VAULT_KEY_SOURCE (owner decision D-a):
+#: 'env' = SERVICE_VAULT_KEY from environment/settings, 'keyring' = the
+#: keyring's current master key; unset = auto-select when exactly one
+#: source is present, refuse when both are present.
+KEY_SOURCE_ENV = "env"
+KEY_SOURCE_KEYRING = "keyring"
+KEY_SOURCE_VALUES = (KEY_SOURCE_ENV, KEY_SOURCE_KEYRING)
 _KEY_LENGTH = 32  # AES-256
 _IV_LENGTH = 12  # AES-GCM standard nonce
 
@@ -146,37 +155,161 @@ def _service_id_for_blob(blob: bytes) -> Optional[str]:
         return None
 
 
-def resolve_service_vault_key(*, override: Optional[str] = None) -> bytes:
-    """Return the configured SERVICE_VAULT_KEY material.
+def _configured_env_key() -> Optional[str]:
+    """The effective SERVICE_VAULT_KEY from environment or settings, or None.
 
-    Resolution order: explicit override, keyring current key, environment variable, settings.
-    Raises ``ServiceVaultKeyError`` when unset — callers must fail closed
-    (ADR-0010: no fallback to unrestricted access).
+    The environment variable wins over the settings field — matching the
+    historical effective precedence of ``resolve_service_vault_key``, where
+    the keyring entry point's env fallback shadowed a stale settings value.
+    """
+    raw = os.environ.get(SERVICE_VAULT_KEY_ENV)
+    if raw:
+        return raw
+    try:
+        from app.core.config import settings
+
+        if SERVICE_VAULT_KEY_ENV in type(settings).__pydantic_fields__:
+            raw = getattr(settings, SERVICE_VAULT_KEY_ENV, None)
+    except Exception:  # pragma: no cover - settings import is always fine
+        raw = None
+    return raw if raw else None
+
+
+def _configured_key_source() -> Optional[str]:
+    """The effective SERVICE_VAULT_KEY_SOURCE (settings or env), normalized."""
+    source = None
+    try:
+        from app.core.config import settings
+
+        source = getattr(settings, SERVICE_VAULT_KEY_SOURCE_ENV, None)
+    except Exception:  # pragma: no cover - settings import is always fine
+        source = None
+    if source is None:
+        source = os.environ.get(SERVICE_VAULT_KEY_SOURCE_ENV)
+    if source is None:
+        return None
+    normalized = str(source).strip().lower()
+    return normalized or None
+
+
+def _validated_key_source() -> Optional[str]:
+    """SERVICE_VAULT_KEY_SOURCE normalized, or None when unset.
+
+    Raises ``ServiceVaultKeyError`` on an invalid value (decision D-a:
+    only 'env' / 'keyring' / unset are supported).
+    """
+    source = _configured_key_source()
+    if source is not None and source not in KEY_SOURCE_VALUES:
+        raise ServiceVaultKeyError(
+            f"{SERVICE_VAULT_KEY_SOURCE_ENV} must be one of "
+            f"{list(KEY_SOURCE_VALUES)} or unset (got {source!r})"
+        )
+    return source
+
+
+def select_service_vault_key_source() -> Optional[str]:
+    """Resolve which service vault key source is authoritative (decision D-a).
+
+    Returns ``'env'``, ``'keyring'`` or None (no source present — the vault
+    is then effectively disabled and the key is optional). With
+    SERVICE_VAULT_KEY_SOURCE unset, exactly one present source is selected
+    automatically; when BOTH an environment/settings key and a keyring are
+    present the selection is ambiguous and this raises, naming
+    SERVICE_VAULT_KEY_SOURCE in the remediation — this is what startup
+    validation enforces. An invalid source value is an error. There is
+    never a silent fallback between *selected* sources.
+    """
+    source = _validated_key_source()
+    env_present = _configured_env_key() is not None
+    keyring_present = keyring_current_master() is not None
+    if source is not None:
+        return source
+    if env_present and keyring_present:
+        raise ServiceVaultKeyError(
+            f"both {SERVICE_VAULT_KEY_ENV} and a service vault keyring are present but "
+            f"{SERVICE_VAULT_KEY_SOURCE_ENV} is unset; set {SERVICE_VAULT_KEY_SOURCE_ENV} "
+            f"to '{KEY_SOURCE_ENV}' or '{KEY_SOURCE_KEYRING}' to select the authoritative "
+            "service vault key source"
+        )
+    if env_present:
+        return KEY_SOURCE_ENV
+    if keyring_present:
+        return KEY_SOURCE_KEYRING
+    return None
+
+
+def validate_service_vault_key_source() -> Optional[str]:
+    """Startup validation of the service vault key source (decision D-a).
+
+    Returns an error message when the configuration must be refused, else
+    None. With no source present at all the vault is disabled and the key
+    is optional (no error). The selected source is validated by actually
+    resolving it: present, readable, >= 32 bytes and, for a keyring, a
+    valid current key. A failure of the selected source is an error; there
+    is no fallback to the other source and no ephemeral key is generated.
+    """
+    try:
+        source = select_service_vault_key_source()
+    except ServiceVaultKeyError as exc:
+        return str(exc)
+    if source is None:
+        # Vault disabled: the key is optional.
+        return None
+    try:
+        resolve_service_vault_key()
+    except ServiceVaultKeyError as exc:
+        return str(exc)
+    return None
+
+
+def resolve_service_vault_key(*, override: Optional[str] = None) -> bytes:
+    """Return the configured service vault key material (decision D-a).
+
+    Source selection: explicit override, then the source named by
+    SERVICE_VAULT_KEY_SOURCE ('env' or 'keyring'), else — when unset — the
+    legacy precedence (keyring current key, then environment/settings key).
+    When both an environment/settings key and a keyring are present and
+    SERVICE_VAULT_KEY_SOURCE is unset, STARTUP validation refuses with a
+    remediation naming SERVICE_VAULT_KEY_SOURCE (see
+    ``select_service_vault_key_source`` / ``validate_service_vault_key_source``).
+    The selected source is validated (present, readable, >= 32 bytes; a
+    keyring must hold a valid current key) and a failure of the selected
+    source is an error — there is NEVER a fallback to the other source and
+    no ephemeral key.
+
+    Raises ``ServiceVaultKeyError`` when no source is usable — callers must
+    fail closed (ADR-0010: no fallback to unrestricted access).
     """
     # Explicit override takes precedence
     if override is not None:
         raw = override
     else:
-        # Try keyring first
-        try:
-            _, key = current_master_key()
-            return key
-        except (ServiceVaultKeyMissing, ServiceVaultKeyUnreadable):
-            pass
-
-        # Fall back to env var / settings for backward compatibility
-        raw = None
-        try:
-            from app.core.config import settings
-
-            if SERVICE_VAULT_KEY_ENV in type(settings).__pydantic_fields__:
-                raw = getattr(settings, SERVICE_VAULT_KEY_ENV, None)
-        except Exception:  # pragma: no cover - settings import is always fine
-            raw = None
-
-        if raw is None:
-            raw = os.environ.get(SERVICE_VAULT_KEY_ENV)
-
+        source = _validated_key_source()
+        if source == KEY_SOURCE_KEYRING:
+            keyring = keyring_current_master()
+            if keyring is None:
+                raise ServiceVaultKeyError(
+                    f"{SERVICE_VAULT_KEY_SOURCE_ENV}='{KEY_SOURCE_KEYRING}' but no service "
+                    "vault keyring with a valid current master key is present; refusing "
+                    f"to fall back to {SERVICE_VAULT_KEY_ENV}"
+                )
+            return keyring[1]
+        if source == KEY_SOURCE_ENV:
+            raw = _configured_env_key()
+            if not raw:
+                raise ServiceVaultKeyError(
+                    f"{SERVICE_VAULT_KEY_SOURCE_ENV}='{KEY_SOURCE_ENV}' but {SERVICE_VAULT_KEY_ENV} "
+                    "is not configured; refusing to fall back to the keyring"
+                )
+        else:
+            # Source unset: legacy precedence (keyring first, then the
+            # environment/settings key) so existing deployments and tests
+            # keep working; STARTUP validation (validate_service_vault_key_source)
+            # refuses the ambiguous both-present case per decision D-a.
+            keyring = keyring_current_master()
+            if keyring is not None:
+                return keyring[1]
+            raw = _configured_env_key()
     if not raw:
         raise ServiceVaultKeyError(
             f"{SERVICE_VAULT_KEY_ENV} is not configured and no keyring available; "
@@ -609,6 +742,10 @@ __all__ = [
     "SERVICE_VAULT_KEY_ENV",
     "ServiceVaultKeyError",
     "ServiceVaultContextDecryptError",
+    "SERVICE_VAULT_KEY_SOURCE_ENV",
+    "KEY_SOURCE_VALUES",
+    "select_service_vault_key_source",
+    "validate_service_vault_key_source",
     "resolve_service_vault_key",
     "derive_data_key",
     "encrypt_service_vault_context",

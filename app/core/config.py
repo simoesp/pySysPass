@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     SECRET_KEY_PREVIOUS: Optional[str] = None
     ENCRYPTION_KEY: str = _generated_secret()
     SERVICE_VAULT_KEY: Optional[str] = None
+    # Owner decision D-a: explicit selection of the service vault key source.
+    # 'env' = SERVICE_VAULT_KEY from environment/settings; 'keyring' = the
+    # keyring's current master key; unset = auto-select when exactly one
+    # source is present, refuse at startup when both are present.
+    SERVICE_VAULT_KEY_SOURCE: Optional[str] = None
     SYSPASS_PASSWORD_SALT: str = ""
     SYSPASS_RUNTIME_CONFIG_JSON_PATH: str = str(BASE_DIR / "config" / "runtime-config.json")
     SYSPASS_CONFIG_XML_PATH: str = ""
@@ -182,6 +187,19 @@ def validate_production_settings(config: Settings) -> None:
                 "SYSPASS_PASSWORD_SALT must be set for adopted installations; "
                 "set it via env var or ensure config.xml contains passwordSalt"
             )
+    # Service vault key source selection (owner decision D-a; ADR-0010
+    # §17.2/§17.3, ADR-0017). With no key source present at all the vault is
+    # disabled and the key is optional. When both an environment/settings
+    # SERVICE_VAULT_KEY and a keyring are present and SERVICE_VAULT_KEY_SOURCE
+    # is unset, startup refuses with a remediation naming the setting. The
+    # selected source is validated (present, readable, >= 32 bytes, valid
+    # current keyring key); a failure of the selected source is an error —
+    # never a fallback to the other source, never an ephemeral key.
+    from app.core.service_vault_crypto import validate_service_vault_key_source
+
+    vault_error = validate_service_vault_key_source()
+    if vault_error:
+        errors.append(vault_error)
     if errors:
         raise RuntimeError("Invalid production configuration: " + "; ".join(errors))
 

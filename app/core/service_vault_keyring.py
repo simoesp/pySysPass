@@ -294,6 +294,21 @@ def _get_keyring() -> dict:
         )
 
 
+def keyring_current_master() -> Optional[tuple[str, bytes]]:
+    """Return (key_id, key) for the keyring's current master key, or None.
+
+    Unlike :func:`current_master_key` this never falls back to the
+    ``SERVICE_VAULT_KEY`` environment variable: it reports only a real
+    keyring source — an explicit path or an adopted default-path file that
+    holds key material. Used for SERVICE_VAULT_KEY_SOURCE presence
+    detection (owner decision D-a).
+    """
+    try:
+        return _current_master_key_impl()
+    except ServiceVaultKeyringError:
+        return None
+
+
 def current_master_key(keyring_path: Optional[str] = None) -> tuple[str, bytes]:
     """Return (key_id, key) for the keyring's current master key.
 
