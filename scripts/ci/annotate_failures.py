@@ -23,10 +23,16 @@ UNSAFE_IN_TITLE = re.compile(r"[,\r\n]")
 # Anything that looks like a secret name, or an inline assignment to one,
 # gets its value masked before it reaches an annotation.
 SECRET_NAME = re.compile(r"(?i)(secret|token|password|passwd|api[_-]?key|private[_-]?key|keyring)")
-# Matches both 'name=value'/'name: value' AND 'name value' (space-separated)
-# where the name contains key/token/secret/password/passwd.
+# Matches 'name=value', 'name: value', and 'name value' (space-separated)
+# where the name contains key/token/secret/password/passwd. For whitespace
+# separators the value must look secret-shaped: >=16 chars with mixed-case
+# alphanumerics (like real API tokens, JWTs, passwords) — pure lowercase
+# dictionary words like "authentication" are diagnostics, not secrets.
+TOKEN_VALUE = r"(?=[A-Za-z0-9+/._\-]*[A-Z])(?=[A-Za-z0-9+/._\-]*[a-z])[A-Za-z0-9+/._\-]{16,}(?![A-Za-z0-9])"
 SECRET_ASSIGN = re.compile(
-    r"(?i)((?:[A-Za-z0-9_\-]*(?:key|token|secret|password|passwd)[A-Za-z0-9_\-]*)\s*(?:[=:]?\s*))(\S+)"
+    r"(?i)((?:[A-Za-z0-9_\-]*(?:key|token|secret|password|passwd)[A-Za-z0-9_\-]*)"
+    r"(?:[=:]\s*|\s+(?=" + TOKEN_VALUE + r")))"
+    r"(?:" + TOKEN_VALUE + r"|\S+)"
 )
 
 
