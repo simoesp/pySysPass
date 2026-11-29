@@ -42,6 +42,11 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 router = APIRouter()
+# ADR-0014 break-glass route lives on its own router so app/main.py can mount
+# it only when the startup exposure gate (EMERGENCY_AUTH_ENABLED, default
+# false) enables it; otherwise POST /api/v1/auth/emergency is not registered
+# at all and answers 404 (impl-041).
+emergency_router = APIRouter()
 security = HTTPBearer()
 
 
@@ -468,7 +473,7 @@ def refresh_session(request: Request, current_user: dict = Depends(get_current_u
     return {"access_token": token, "token_type": "bearer"}  # nosec B105
 
 
-@router.post("/emergency", response_model=Token)
+@emergency_router.post("/emergency", response_model=Token)
 def emergency_login(
     request: Request,
     username: str = Form(...),

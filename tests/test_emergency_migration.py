@@ -116,6 +116,13 @@ def test_emergency_login_without_extension_table_is_auth_class(tmp_path, monkeyp
 
     app = FastAPI()
     app.include_router(auth_router.router, prefix="/api/v1/auth")
+    # ADR-0014 exposure gate (impl-041): the emergency route lives on
+    # emergency_router and is mounted only when EMERGENCY_AUTH_ENABLED is set,
+    # mirroring app/main.py. Enable the gate so this test exercises the
+    # fail-closed path of the mounted route (401, never an ORM 500).
+    monkeypatch.setenv("EMERGENCY_AUTH_ENABLED", "true")
+    if emergency_auth.emergency_endpoint_enabled():
+        app.include_router(auth_router.emergency_router, prefix="/api/v1/auth")
     app.dependency_overrides[get_db] = lambda: db
     client = TestClient(app)
 
