@@ -243,17 +243,37 @@ def _svc_clock_bridge(monkeypatch):
 
 def _reset_mysql_tables() -> None:
     # TRUNCATE also resets AUTO_INCREMENT; skip tables a test left empty.
+    # The suite database is bootstrapped from the PHP schema
+    # (schemas/dbstructure.sql); tables that Alembic adds on top
+    # (service_accounts, audit_*, PluginData, emergency_credentials) are not
+    # part of that bootstrap.  ``SELECT ... FROM <missing table>`` raises MySQL
+    # error 1146, so probe existence through information_schema instead of
+    # querying each ORM table directly -- otherwise db_session setup aborts for
+    # every test that (transitively) needs a clean database.
     with engine.begin() as conn:
+        existing = {
+            name
+            for (name,) in conn.execute(
+                text(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema = DATABASE()"
+                )
+            )
+        }
         used = [
-            table.name for table in PHYSICAL_TABLES
-            if conn.execute(text(f"SELECT EXISTS(SELECT 1 FROM `{table.name}`)")).scalar()
+            table.name
+            for table in PHYSICAL_TABLES
+            if table.name in existing
+            and conn.execute(text(f"SELECT EXISTS(SELECT 1 FROM `{table.name}`)")).scalar()
         ]
         if not used:
             return
         conn.execute(text("SET FOREIGN_KEY_CHECKS=0"))
-        for name in used:
-            conn.execute(text(f"TRUNCATE TABLE `{name}`"))
-        conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
+        try:
+            for name in used:
+                conn.execute(text(f"TRUNCATE TABLE `{name}`"))
+        finally:
+            conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
 
 
 def _bootstrap_test_fixtures(db) -> UserGroup:
