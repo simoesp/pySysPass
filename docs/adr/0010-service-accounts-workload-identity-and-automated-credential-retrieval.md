@@ -542,3 +542,278 @@ Tests must use a private keyring path (`SERVICE_VAULT_KEYRING_PATH` pointed at a
 - `app/core/service_vault_keyring` (keyring, DEK wrap/rotate)
 - `tests/conftest.py` `isolated_service_vault_state` (test isolation)
 - Coordinator decision on IMPL-010 (2026-11-27 05:2x WET)
+
+## 18. Amendment — AIRR §4 Provisioning Model (Proposed)
+
+**Status of this amendment:** **Proposed**. This amendment records the provisioning model defined in AIRR §4 (owner ruling 2026-11-27 §3/§4) as a proposal for owner approval in task `t_9717d257`. Nothing in this section is implemented; it is a documentation and architectural-decision proposal only. Implementation is gated behind feature flags per AIRR §11 and requires explicit owner approval. This amendment is consistent with accepted ADR-0010 (§5, §13, §17), ADR-0017, Q1(a), Q2-modified(a) and D-a (explicit `SERVICE_VAULT_KEY_SOURCE`).
+
+### 18.0 New Glossary Terms (Proposed for GLOSSARY.md)
+
+The following terms are defined here for this proposal. On approval they will be added to `GLOSSARY.md` under the appropriate sections with source `ADR-0010 §18`.
+
+| Term | Definition | Status |
+|------|------------|--------|
+| **Provisioning Authority** | The human role allowed to grant a *Service Account* access to vault material. It is an administrator with an unlocked vault session (password plus MFA, then vault unlock), acting for themselves, never through a service token. | Proposed |
+| **Provisioning Grant** | A persisted, versioned authorization record that binds one *Service Account* to (a) a grant envelope, (b) the master-password version it was sealed under, (c) the root-key version, (d) an absolute expiry, and (e) the granting authority. It is the only durable source from which a *Service Vault Context* may be derived. | Proposed |
+| **Grant Envelope** | The master password sealed with AES-256-GCM under the per-service DEK (ADR-0010 §17.5). The DEK is wrapped by the root key. The AAD binds service id, grant id, master version and root-key version. | Proposed |
+| **Grant State** | The lifecycle state of a Provisioning Grant: `active`, `expired`, `revoked`, or `superseded`. Grants are never edited in place; a change means a new grant. | Proposed |
+| **Re-seal (on rotation)** | The operation of re-encrypting a Grant Envelope under a new master-password version within the same transaction as the master-password rotation, preserving the grant's scopes, expiry, and authority. | Proposed |
+| **Compromise-Disable** | Disabling a service identity with the additional semantic that its grants are revoked (DECISION 4), requiring a fresh provisioning act to re-enable. Distinguished from an administrative pause. | Proposed |
+| **Absolute Provisioning Expiration** | The hard `not_after` timestamp on a Provisioning Grant. Nothing can make a grant valid past this point; it is enforced on every derivation, not only at creation. | Proposed |
+| **Master-Material Acquisition** | The process by which the server learns the master password only from the granting authority's live unlocked session — never from a request body, configuration, or logs. | Proposed |
+| **Persisted Cryptographic Authorization** | The property that a Provisioning Grant is both authorization and key material in one authenticated record; tampering with any bound field makes the envelope unopenable. | Proposed |
+| **Context Derivation** | The on-demand creation of a *Service Vault Context* from a currently valid grant, by a currently valid token with the required scope, for a currently enabled identity. The context never outlives its grant. | Proposed |
+| **Renewal Authorization** | The distinction between context renewal (within absolute lifetime, token-scoped) and grant renewal (a provisioning act requiring human authority). | Proposed |
+| **Service-Token Revocation** | The act of revoking a token, which invalidates every context derived through it at once, fail-closed, while the grant itself survives. | Proposed |
+| **Service-Identity Disabling** | The act of disabling an identity, which blocks all its tokens, contexts, and grant derivations immediately. Re-enabling restores tokens but does not revive contexts. | Proposed |
+| **Master-Password Rotation (P-9 follow-on)** | The human admin act (`MasterPasswordRotation.rotate`) that invalidates all affected contexts; tokens survive; contexts must be re-established. A grant sealed under master version *n* can never yield a context after rotation to *n+1*. | Proposed |
+| **Root-Key Rotation** | The operator procedure of adding a new root key version, rewrapping all DEKs (`rewrap_all_service_deks`), verifying, then retiring the old version after a grace period. Grant envelopes are unchanged because they are under DEKs. | Proposed |
+| **Restart Recovery** | The invariant that a restart never creates, regenerates, or destroys keys, grants, or contexts. After restart, every context is either verifiably valid or unusable. | Proposed |
+| **Compromise Containment** | The pre-defined, bounded containment action for each kind of compromise, executable by a human within minutes, none requiring destruction of sealed data. | Proposed |
+| **Documented Limitation** | The property that a *Service Vault Key* (master-bearing grant) contains the global master password; exposing one service exposes every credential in the vault. This is the limitation that scoped account-key grants (M1) aim to reduce. | Proposed |
+
+### 18.1 Provisioning Authority
+
+**Domain Invariant:** Every *Provisioning Grant* is created by a human administrator in an MFA-verified, vault-unlocked session. No service token, service account, cron job, or agent can create, extend, or widen a grant. (Consistent with ADR-0010 §5 "human authority"; ADR-0005 admin boundaries; ADR-0003 layered auth.)
+
+**Authorization Boundary:** `POST /api/v1/service-accounts/{id}/grants` requires the `admin` role (ADR-0005/0007), a fresh MFA assertion, and a vault-unlocked human session (`master_pass` present in that session only). Service-token principals receive 403 before any processing. Checked in the API layer before any domain logic.
+
+**Lifecycle Behaviour:** A grant is created as `active` and ends as `expired`, `revoked`, or `superseded`. Grants are never edited in place; a change means a new grant with a new `grant_id`. The previous grant becomes `superseded`.
+
+**Failure Semantics (Fail Closed):** Without MFA, vault unlock, or the admin role, the request is refused and audited (ADR-0011). Nothing is persisted. No partial grant is created.
+
+**Recommended Implementation:** Single administrator may grant (Option A).
+- **DECISION 1 (open):** Single administrator (recommended) vs **two-person rule**, where one admin proposes and a second approves within a TTL. The two-person rule is the stronger control for `export`/`admin` scopes. Recommendation: two-person rule for `export` and `admin` scopes only; single admin for `read`/`write`. **Not resolved here — owner decision in `t_9717d257`.**
+
+**Consistency Check:** ADR-0010 §11 step 3 says "Server creates ServiceVaultContext: Encrypts master password with SERVICE_VAULT_KEY" at creation time. This amendment replaces that with "creation plus an explicit grant" — the grant is the durable authorization; the context is derived on demand.
+
+### 18.2 Master-Material Acquisition
+
+**Domain Invariant:** The server learns the master password only from the granting authority's live unlocked session. It is never typed into a service request, read from configuration, or recovered from logs. (Consistent with ADR-0010 §3 "no persistent plaintext"; ADR-0008 master password lifecycle; Q1(a) — no master material in API.)
+
+**Authorization Boundary:** The grant endpoint takes master material from the server-side session vault context of the authenticated admin. It is never part of the request body. Checked by the domain service at grant creation time.
+
+**Lifecycle Behaviour:** The material is held only long enough to seal the *Grant Envelope*, then zeroised where the runtime allows. It is never persisted in plaintext.
+
+**Failure Semantics (Fail Closed):** If the session is not unlocked, the request is refused. If the master hash check fails (a stale session after rotation), the request is refused.
+
+**Recommended Implementation:** Implement as above. This is consistent with ADR-0010 §3 and Q1(a).
+
+### 18.3 Persisted Cryptographic Authorization
+
+**Domain Invariant:** A grant is authorization and key material in one authenticated record. Tampering with any bound field (service, scopes, expiry, versions) makes the envelope unopenable. (Consistent with ADR-0010 §17.5 AEAD wrapping; ADR-0008 authenticated encryption.)
+
+**Authorization Boundary:** Only the service-vault domain service reads grant envelopes. The API layer never sees them. Enforced by module boundaries.
+
+**Lifecycle Behaviour:** Storage depends on the keyring backend (Q2). With the file backend, grant metadata is in the DB and envelopes are in the DB, encrypted under DEKs from the file keyring. With the DB-wrapped backend, wrapped DEKs and envelopes are in the DB under an ADR-0008 authenticated schema, and the root key stays outside the DB. A `service_vault_grants` table is added with an Alembic migration registered as a pySysPass-only extension table (ADR-0016 registry).
+
+**Failure Semantics (Fail Closed):** An AEAD failure means the grant is unusable: affected operations are unavailable (Q1) and an audit event is written. The record is never deleted automatically.
+
+**Recommended Implementation:** Add `service_vault_grants` table (Alembic migration, extension schema). Envelopes stored in DB under per-service DEKs.
+
+### 18.4 Context Derivation from Provisioning Grants
+
+**Domain Invariant:** A *Service Vault Context* exists only if it is derived from a currently valid grant, by a currently valid token with the required scope, for a currently enabled identity. It never outlives its grant. (Consistent with ADR-0010 §5 context lifetime; ADR-0009 server-side vault context.)
+
+**Authorization Boundary:** `POST .../auth` checks token, identity, scope (P-4), grant state and expiry, then opens the envelope and creates the context. Checked in the domain service on every derivation request.
+
+**Lifecycle Behaviour:** A context has an 8 h absolute and a 4 h idle lifetime, capped at the grant's own expiry. Its `grant_id` is recorded on the context.
+
+**Failure Semantics (Fail Closed):** Any failed check returns 401 or 403 with no material, and an audit event (SEC-A1/A2 per ADR-0011).
+
+**Recommended Implementation:** Implement as above. Contexts keep using IMPL-042's forward-secure seal, with one-time-readable nonce seals (ADR-0010 §17.5).
+
+### 18.5 Renewal Authorization
+
+**Domain Invariant:** Renewing a context never extends its grant. Renewing a grant is a provisioning act, governed by §18.1. (Consistent with ADR-0010 §5 "does not extend absolute lifetime".)
+
+**Authorization Boundary:** Context renewal needs a valid token and is only possible within the context's absolute lifetime (§5). Grant renewal is the admin endpoint from §18.1.
+
+**Lifecycle Behaviour:** Each grant renewal issues a new grant id; the previous grant becomes `superseded`.
+
+**Failure Semantics (Fail Closed):** Renewal attempts after expiry are refused. Requests that would lengthen the absolute expiry are refused.
+
+**Recommended Implementation:** 
+- **DECISION 2 (open):** Automatic grant renewal allowed? Recommendation: **No**. Grant renewal always needs a human authority, with notifications before expiry. **Not resolved here — owner decision in `t_9717d257`.**
+
+### 18.6 Absolute Provisioning Expiration
+
+**Domain Invariant:** Every grant has a hard `not_after`. Nothing can make a grant valid past it. (Consistent with ADR-0010 §5 absolute lifetime; ADR-0008 key lifecycle.)
+
+**Authorization Boundary:** Enforced in the domain service on every derivation, not only at creation.
+
+**Lifecycle Behaviour:** At `not_after` the grant becomes `expired` and its live contexts are invalidated by the same mechanism as revocation.
+
+**Failure Semantics (Fail Closed):** Clock or state unavailable means refusal (ADR-0010 §8 "no fallback").
+
+**Recommended Implementation:**
+- **DECISION 3 (open):** Maximum grant lifetime. Recommendation: default **30 days**, maximum **90 days** (matching the token default in §2), and a configurable lower value. **Not resolved here — owner decision in `t_9717d257`.**
+
+### 18.7 Service-Token Revocation
+
+**Domain Invariant:** Revoking a token revokes every context derived through it, at once and fail-closed. The grant itself survives, because grants belong to the identity, not to one token. (Consistent with ADR-0010 §5 revocation; ADR-0011 audit.)
+
+**Authorization Boundary:** The owner or an admin revokes through the token-management API. A service cannot revoke another service's tokens. Checked in the token revocation endpoint.
+
+**Lifecycle Behaviour:** `revoke` is one transaction: mark the token revoked, then invalidate its contexts through IMPL-042's revocation primitive.
+
+**Failure Semantics (Fail Closed):** If context invalidation fails, the token revocation fails too, so a revoked token never leaves a live context behind. TEST-020 already pins that revocation removes the context.
+
+**Recommended Implementation:** Implement as above.
+
+### 18.8 Service-Identity Disabling
+
+**Domain Invariant:** Disabling an identity blocks all of its tokens, contexts, and grant derivations immediately. Re-enabling restores the tokens but **does not** revive contexts. (Consistent with ADR-0010 §4 enabled/disabled flag; ADR-0005 admin boundaries.)
+
+**Authorization Boundary:** Admin only. The identity state is checked on every request (§12 step 2c in ADR-0010).
+
+**Lifecycle Behaviour:** Disable invalidates contexts; grants stay `active` but cannot be used while the identity is disabled. Enable then requires a fresh derivation.
+
+**Failure Semantics (Fail Closed):** Identity state unavailable means refusal.
+
+**Recommended Implementation:**
+- **DECISION 4 (open):** Should disabling also **revoke** grants, so that re-enabling needs a re-grant? Recommendation: **Yes** for disables flagged as compromise-related (§18.12), and **No** for administrative pauses. **Not resolved here — owner decision in `t_9717d257`.**
+
+### 18.9 Master-Password Rotation (P-9 Follow-on)
+
+**Domain Invariant [C] (ADR-0010 §5, §13; ratified 2026-11-28):** Rotation invalidates all affected contexts, tokens survive, and contexts must be re-established. **Additional invariant:** A grant sealed under master version *n* can never yield a context after rotation to *n+1*. (Consistent with ADR-0010 §13; ADR-0008 master password rotation.)
+
+**Authorization Boundary:** Rotation is a human admin act (`MasterPasswordRotation.rotate`) that already holds the old and new master in-session.
+
+**Lifecycle Behaviour (Recommended, "re-seal on rotation"):** In the same transaction as the master swap, the rotating admin's session re-seals **every active grant** under the new master version (one new envelope per grant, carried forward with the same expiry and scopes), and all contexts are invalidated (SEC-P9). The rotation transaction is the one place where provisioning authority and the new master material are both legitimately present.
+
+**Failure Semantics (Fail Closed):** If any re-seal fails, the whole rotation fails and the old master stays authoritative, fail closed. A partial rotation is impossible by construction.
+
+**Recommended Implementation:**
+- **DECISION 5 (open), the fresh-grant question:** (a) **re-seal on rotation** (recommended; the services re-authenticate once with their existing tokens); (b) **revoke all grants on rotation**, so every service needs a new human grant (strongest, highest operational cost); (c) **selective**, where the rotating admin picks which grants to carry forward and the rest are revoked. Option (c) is a reasonable later extension of (a). **Not resolved here — owner decision in `t_9717d257`.**
+
+**Re-seal Guarantees (from GOV-002B addendum, Proposed):** Any implementation of 5(a) must satisfy R1–R6: transactional integrity (single DB transaction including master swap, account re-encryption, grant re-seal, context invalidation); only active grants carried forward; interrupted rotation handled by DB rollback; authorization preserved (no widened scopes/expiry/authority); secret handling (old/new master only in rotating admin's in-memory session, zeroised, no secrets in logs/audit); evidence (crash injection tests, no secret leakage, contexts invalidated).
+
+### 18.10 Root-Key Rotation
+
+**Domain Invariant:** Root-key rotation never exposes plaintext DEKs or grants, never deletes the old root key before all DEKs are rewrapped, and is separate from operational-key rotation (Q2). (Consistent with ADR-0010 §17.5; ADR-0017 key rotation.)
+
+**Authorization Boundary:** An operator procedure, not an API. The new root key is added to the read-only source (redeploy, or a new secret version) and `SERVICE_VAULT_KEY_SOURCE` stays explicit (D-a).
+
+**Lifecycle Behaviour:** Add root key *k+1*, rewrap all DEKs (`rewrap_all_service_deks`, ADR-0010 §17.5) in a resumable job, verify, then retire *k* after a grace period. Grant envelopes are unchanged, because they are under DEKs.
+
+**Failure Semantics (Fail Closed):** An interrupted rewrap leaves mixed key versions, which is valid because each wrap records `wrapped_with_key_id`. Startup refuses if a required version is missing. The job resumes idempotently.
+
+**Recommended Implementation:** Implement as above, as part of IMPL-043.
+
+### 18.11 Restart Recovery
+
+**Domain Invariant:** A restart never creates, regenerates, or destroys keys, grants, or contexts (Q1). After a restart, every context is either verifiably valid or unusable. (Consistent with ADR-0010 §8 no fallback; ADR-0009 server-side sessions.)
+
+**Authorization Boundary:** Startup validation, which is D-a plus a key-version presence check.
+
+**Lifecycle Behaviour:** Contexts are short-lived, and the recommendation is to **invalidate all contexts at process start**. Services re-derive from their grants with their tokens, while grants survive restarts. This removes the need for a durable nonce registry (ADR-0010 §17.5) across restarts.
+
+**Failure Semantics (Fail Closed):** If the root key is missing or wrong, startup refuses. If one grant's envelope fails to open, that grant is unusable and audited; the others keep working.
+
+**Recommended Implementation:**
+- **DECISION 6 (open):** Invalidate contexts at restart (recommended) vs persist contexts across restarts. Persisting needs durable replay protection for one-time seals. Recommendation: invalidate at start. **Not resolved here — owner decision in `t_9717d257`.**
+
+### 18.12 Compromise Containment
+
+**Domain Invariant:** Each kind of compromise has a bounded, pre-defined containment action that a human can take within minutes, and none of them requires destroying sealed data. (Consistent with ADR-0012 threat model; ADR-0011 audit.)
+
+**Authorization Boundary:** Admin and operator only, and always audited.
+
+**Lifecycle Behaviour (Containment Table):**
+
+| Compromise | Containment |
+|------------|-------------|
+| Service token leaked | Revoke the token (§18.7). The grant survives; issue a new token. |
+| Service host compromised (token plus context material) | Disable the identity with compromise semantics, which revokes its grants (§18.8). **Rotate the master password** (§18.9), because the context held the global master. This is the documented limitation, and the master password must be treated as exposed. |
+| DEK compromised | Rotate that service's DEK and re-seal its grant. |
+| Root key compromised | Emergency root rotation (§18.10) **and** a master-password rotation. Treat every grant as exposed and revoke all of them (DECISION 5b for this event). |
+| Admin session compromised | Revoke every grant created by that admin since the suspected time (grants record the authority, per §18.1), and rotate the master. |
+
+**Failure Semantics (Fail Closed):** Containment actions fail closed. If one cannot complete, the service-account feature is disabled globally (feature flag off), which is still safe because the vault is optional when disabled (Q1).
+
+**Recommended Implementation:**
+- **DECISION 7 (open):** Confirm the table above as the containment policy, in particular "service host compromise ⇒ master-password rotation". **Not resolved here — owner decision in `t_9717d257`.**
+
+**Documented Limitation:** A *Service Vault Key* (master-bearing grant) contains the global master password. Exposing one service exposes every credential in the vault. This is the documented limitation that §18.9 addresses via re-seal on rotation, and that Option M1/M3 in §18.13 aim to reduce.
+
+### 18.13 Investigation: Minimizing Dependence on Global Master Material (DECISION 8)
+
+**Finding (code, confirmed):** Under the current model the *Service Vault Context* holds the **global master password** (ADR-0010 §3, §11 step 3). This is what produces the documented limitation: exposing one service exposes every credential in the vault. (Source: `app/core/defuse_compat.py:152,201` — `decrypt_account_pass` first unlocks the per-account `KeyProtectedByPassword` with the master password, then decrypts. PHP sysPass reads the same columns and must keep working.)
+
+**What sysPass compatibility actually requires:** Each account row stores a Defuse ciphertext plus a per-account `KeyProtectedByPassword` in the `key` column. The master password is needed to **unlock a key**, not to decrypt the data itself. Storage format and columns are unchanged.
+
+**Option M1: Scoped Account-Key Grants (recommended to evaluate).** At grant time, the provisioning authority (holding the master) unlocks only the per-account keys inside the service's resource scope (groups, ADR-0007 filters) and seals **those unlocked keys**, not the master, into the grant envelope.
+
+- **Security:** Compromising a service exposes only the accounts in its scope. The documented limitation largely disappears for read-only services.
+- **sysPass compatibility:** Fully preserved. Storage format and columns are unchanged, and PHP still uses the master.
+- **Master-password rotation:** Rotation re-encrypts every account with a **new** random key (`master_password_rotation.py:101-105` decrypts, then re-encrypts). Account-key grants therefore become stale at rotation, which matches P-9 exactly. Re-sealing (DECISION 5a) is cheap, because the rotation transaction already holds every new per-account key.
+- **Limits:** (1) Accounts created or moved into scope after the grant are invisible until the grant is refreshed. A refresh is a provisioning act, so it needs an admin. (2) **Create** operations need the master to protect a new account key. `write` and `export` scopes that create accounts would still need master-bearing grants. **Updating** an existing account's password can reuse its unlocked key, keeping the `key` column unchanged and PHP-compatible. (3) The grant grows with the number of accounts in scope. At 32 bytes per account this is negligible.
+- **Fit with accepted ADRs:** Consistent with ADR-0010 §3's "no master password exposure" property, which is in fact better satisfied than today. It changes §11 step 3, which an ADR amendment would record.
+
+**Option M2: Master-Bearing Grants (current model).** The simplest option; it keeps the documented limitation.
+
+**Option M3: Hybrid.** M1 for `read` and `export` scopes (no creation); master-bearing grants only for scopes that create accounts, with the stricter authority from DECISION 1 (the two-person rule).
+
+**Recommendation:** **M3**. It removes the global-master exposure for the common read-only integration case, preserves sysPass compatibility, aligns with P-9, and leaves master-bearing grants only where creation requires them. This is **DECISION 8**, a new decision this investigation raises. It is a proposal only and is not decided here. **Not resolved here — owner decision in `t_9717d257`.**
+
+### 18.14 Decisions Requested (Summary)
+
+| # | Decision | Recommendation |
+|---|----------|----------------|
+| 1 | Who may grant | Single admin; two-person rule for `export` and `admin` scopes |
+| 2 | Automatic grant renewal | No |
+| 3 | Grant lifetime | 30 days default, 90 days maximum |
+| 4 | Disable semantics | Compromise-disable revokes grants; a pause does not |
+| 5 | Re-establishment after rotation | (a) re-seal grants inside the rotation transaction |
+| 6 | Contexts across restart | Invalidate at start |
+| 7 | Containment table | Approve as written |
+| 8 | Master-material minimization | M3 (hybrid: scoped account keys for read/export; master-bearing for create) |
+
+**Consequences on Approval:**
+- Cut IMPL-044b: grant table, endpoints and domain service.
+- SEC-P9 gains the re-seal step under DECISION 5(a). SEC-P9 as currently scoped (invalidate only) remains valid and lands first.
+- IMPL-043 hosts grant envelopes under its DEK storage.
+- GLOSSARY.md gains the §18.0 terms.
+- §11 step 3 ("encrypts master password with SERVICE_VAULT_KEY" at creation) is replaced by "creation plus an explicit grant".
+
+### 18.15 Inconsistencies Found Against Accepted ADRs
+
+The following inconsistencies were identified when checking the proposal against accepted ADRs. They are recorded here for the owner's attention; they do not block this proposal (which is Proposed) but must be resolved before any implementation.
+
+| # | Inconsistency | Location | Notes |
+|---|---------------|----------|-------|
+| 1 | **ADR-0010 §11 step 3 vs. Provisioning Grant model** | ADR-0010:443-447 | §11 step 3 says the server creates the ServiceVaultContext at service-account creation time, encrypting the master password with SERVICE_VAULT_KEY. This amendment replaces that with "creation plus an explicit grant" — the grant is created by a provisioning authority *after* service account creation, not automatically at creation. The service account can exist without a grant (no vault access). This is a deliberate change, not a bug, but it diverges from the accepted text. |
+| 2 | **ADR-0010 §5 Context Expiration vs. Grant Expiration** | ADR-0010:135-138 | §5 says context expiration triggers "Next request: New context created with new master password" on master rotation. This amendment introduces grants as the durable source; context re-derivation requires a valid grant. If the grant is expired, no context is created. This tightens the model (correctly) but changes the accepted behaviour. |
+| 3 | **ADR-0010 §13 Master Password Rotation vs. Re-seal** | ADR-0010:406-411 | §13 says "3. Service context must be re-established. 4. Next request: New context created with new master password" — implying the server can re-create the context without a new human grant. This amendment's DECISION 5(a) makes re-seal explicit and transactional; 5(b) requires a fresh grant. The accepted text is ambiguous on whether a fresh grant is needed. This proposal makes it a decision. |
+| 4 | **ADR-0010 §15 "No master password exposure" vs. Current Model** | ADR-0010:436-437 | §15 claims "No master password exposure ✅ Encrypted vault context". However, the current model (§11 step 3) seals the master password into the ServiceVaultContext. If that context is compromised, the master is exposed. The documented limitation (§18.12) acknowledges this. The claim in §15 is therefore aspirational, not achieved. Option M1/M3 in §18.13 would make it true for read/export scopes. |
+| 5 | **ADR-0017 V-08 (SERVICE_VAULT_KEY startup validation) vs. Keyring Bootstrap** | ADR-0017:60, 284 | ADR-0017 V-08 notes `SERVICE_VAULT_KEY` is validated at point of use, not startup. This amendment's §18.11 (Restart Recovery) requires startup validation of the root key. With a keyring (Q2), the root key is the keyring's current master key. The bootstrap decision (IMPL-043, ADR-0017 Outstanding Decision T-CFG-05) for multi-replica + OpenShift interaction is still pending. This proposal assumes D-a (explicit SERVICE_VAULT_KEY_SOURCE) but the keyring bootstrap mode is not yet decided. |
+| 6 | **ADR-0010 §17.3 Precedence Divergence vs. This Proposal** | ADR-0010:509-513 | §17.3 records an unresolved divergence: keyring file silently overrides SERVICE_VAULT_KEY. This proposal's §18.10 (Root-Key Rotation) and §18.11 assume D-a (explicit SERVICE_VAULT_KEY_SOURCE) and authoritative-key precedence per §17.2. The divergence must be resolved before implementation, or the proposal must explicitly depend on the resolution. |
+| 7 | **ADR-0008 Master Password Rotation vs. Grant Re-seal** | ADR-0008 (various) | ADR-0008 describes master password rotation as re-encrypting user vault keys. It does not mention service grants. This amendment adds grant re-seal as part of the same transaction (R1). This is an extension, not a contradiction, but the two procedures must be coordinated in implementation. |
+| 8 | **ADR-0016 Extension Schema vs. Grants Table** | ADR-0016:324-325 | The `service_vault_grants` table would be a new extension table (Alembic migration). ADR-0016 requires registration in the extension schema registry. This is noted in §18.3 but the specific migration number and registry entry are implementation details for IMPL-044b. |
+
+### 18.16 References
+
+- AIRR owner ruling 2026-11-27 §3/§4 (source)
+- GOV-002B-provisioning-model-proposal.md (attached to IMPL-044)
+- GOV-002B-addendum-reseal-and-master-minimisation.md (attached to IMPL-044)
+- ADR-0010 §5, §13, §17 (accepted)
+- ADR-0017 (Active, Decision 4 conditionally approved)
+- Q1(a), Q2-modified(a), D-a (explicit SERVICE_VAULT_KEY_SOURCE)
+- `app/core/service_vault_keyring.py`, `app/core/service_vault_crypto.py`, `app/core/service_vault_key.py`
+- `app/services/master_password_rotation.py:101-105`
+- `app/core/defuse_compat.py:152,201`
+- `tests/test_impl010_probe.py`, `tests/conftest.py` `isolated_service_vault_state`
+- `docs/adr/0003-identity-authentication-mfa-and-cryptographic-unlocking.md`
+- `docs/adr/0005-authorization-access-control-and-administrator-privilege-boundaries.md`
+- `docs/adr/0007-effective-permissions-acl-precedence-and-conflict-resolution.md`
+- `docs/adr/0008-encryption-architecture-master-password-and-cryptographic-key-lifecycle.md`
+- `docs/adr/0009-session-architecture-api-token-lifecycle-and-server-side-vault-context.md`
+- `docs/adr/0011-audit-logging-and-accountability.md`
+- `docs/adr/0012-threat-model-and-trust-boundaries.md`
+- `docs/adr/0016-database-schema-ownership-and-migration-governance.md`
+- Task `t_9717d257` (owner approval gate)
+
+---
+
+*End of ADR-0010 §18 (Proposed Amendment — AIRR §4 Provisioning Model)*

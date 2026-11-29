@@ -16,6 +16,7 @@ This register tracks all Architectural Decision Records for pySysPass.
 | ADR-0008 | Encryption Architecture, Master Password and Cryptographic Key Lifecycle | **Accepted** | ✅ Implemented | ⚠️ Partially Verified | T-IDI-01, T-IDI-02, T-IDI-03 |
 | ADR-0009 | Session Architecture, API Token Lifecycle and Server-Side Vault Context | **Accepted** | ✅ Implemented | ✅ Verified | T-SPA-01, T-SPA-02, T-SPA-03, T-IDI-03 |
 | ADR-0010 | Service Accounts, Workload Identity and Automated Credential Retrieval | **Accepted** | ⚠️ Partially Implemented | ❌ Not Verified | T-SPA-02, T-EVP-02, T-EVP-03, T-IDI-04, T-IDI-08 |
+| ADR-0010 §18 | AIRR §4 Provisioning Model (Amendment) | **Proposed** | ❌ Not Implemented | ❌ Not Verified | T-SPA-02, T-EVP-02, T-EVP-03, T-IDI-04, T-IDI-08 |
 | ADR-0011 | Audit Logging and Accountability | **Active** | ⚠️ Partially Implemented | ❌ Not Verified | T-REP-01, T-REP-02, T-REP-03, T-PDB-02 |
 | ADR-0012 | Threat Model and Trust Boundaries | **Proposed** | ⚠️ Partially Implemented | ❌ Not Verified | All threats |
 | ADR-0013 | Backup, Disaster Recovery and Cryptographic Recoverability | **Proposed** | ❌ Not Implemented | ❌ Not Verified | T-IDI-07 |
@@ -113,6 +114,7 @@ This register tracks all Architectural Decision Records for pySysPass.
 - **Dependencies:** ADR-0003, ADR-0008, ADR-0009
 - **Outstanding Decisions:**
   - Context lifetime separation
+- **Proposed Amendment:** ADR-0010 §18 — AIRR §4 Provisioning Model (Proposed). This amendment records the provisioning model defined in AIRR §4 (owner ruling 2026-11-27 §3/§4) as a proposal for owner approval in task `t_9717d257`. Nothing in this section is implemented; it is a documentation and architectural-decision proposal only. Implementation is gated behind feature flags per AIRR §11 and requires explicit owner approval. The amendment covers: provisioning authority, master-material acquisition, persisted cryptographic authorization, context derivation from provisioning grants, renewal authorization, absolute provisioning expiration, service-token revocation, service-identity disabling, master-password rotation (P-9 follow-on), root-key rotation, restart recovery, compromise containment, the documented limitation (service key does not contain exposure of the global master password), whether re-establishing after master-password rotation needs a fresh grant, and an investigation into minimizing dependence on global master material (M1/M2/M3 options). It presents 8 decisions (DECISION 1–8) as open options with recommendations for owner decision in `t_9717d257`. It also identifies 8 inconsistencies against accepted ADRs that must be resolved before implementation.
 - **Related Threats:** T-SPA-02, T-EVP-02, T-EVP-03, T-IDI-04, T-IDI-08
 - **Related Security Findings:** Service vault contexts partially implemented (keyring hierarchy present); keyring-vs-env precedence divergence recorded in §17, unresolved
 
