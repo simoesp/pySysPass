@@ -17,6 +17,7 @@ IMPL-009: Optional Ed25519 manifest signing for authenticity verification.
 """
 import base64
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -31,6 +32,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 from app.core import backup_crypto
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_db_url(db_url: str) -> Optional[Dict]:
@@ -264,27 +267,46 @@ class BackupService:
         }
         return encryption_info, manifest
 
-    def _extract_archive(self, archive_path: Path, target_dir: Path) -> Dict:
+    def _extract_archive(
+        self,
+        archive_path: Path,
+        target_dir: Path,
+        legacy_allowance_sha256: Optional[str] = None,
+    ) -> Tuple[Dict, Optional[Dict]]:
         """Extract an archive to plaintext, decrypting when the manifest says so.
 
         Path-traversal and symlink defenses run on the manifest member names —
         the plaintext view — before any ciphertext is opened, so untrusted
-        archives cannot steer writes. Returns the manifest (``{}`` for legacy
-        plaintext archives).
+        archives cannot steer writes. Returns ``(manifest, legacy_receipt)``
+        (``({}, None)`` for legacy plaintext archives; the receipt records a
+        consumed per-archive unsigned-backup allowance, C4-SIG).
         """
         target_dir = target_dir.resolve()
-        
-        # Verify archive integrity and authenticity before extraction (IMPL-008/009)
+
+        # Verify archive integrity and authenticity before extraction (IMPL-008/009).
+        # A configured verification keyring implies the signature is required
+        # (C4-SIG); the ONLY exception is a per-archive digest allowance passed
+        # explicitly by the operator legacy command — normal restore never
+        # passes it, so no global switch can downgrade verification.
         encryption_keyring = os.environ.get(backup_crypto.KEYRING_ENV)
         verification_keyring = os.environ.get(backup_crypto.VERIFICATION_KEYRING_ENV)
         require_signature = os.environ.get(backup_crypto.REQUIRE_SIGNATURE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
-        
-        backup_crypto.verify_archive_before_extract(
-            archive_path,
-            encryption_keyring=encryption_keyring,
-            verification_keyring=verification_keyring,
-            require_signature=require_signature,
-        )
+
+        legacy_receipt: Optional[Dict] = None
+        if legacy_allowance_sha256 is not None:
+            legacy_receipt = backup_crypto.verify_archive_with_legacy_allowance(
+                archive_path,
+                legacy_allowance_sha256,
+                encryption_keyring=encryption_keyring,
+                verification_keyring=verification_keyring,
+            )
+        else:
+            backup_crypto.verify_archive_before_extract(
+                archive_path,
+                encryption_keyring=encryption_keyring,
+                verification_keyring=verification_keyring,
+                require_signature=require_signature,
+            )
         
         with zipfile.ZipFile(archive_path, "r") as archive:
             names = [n for n in archive.namelist() if n.strip("/") != backup_crypto.MANIFEST_NAME]
@@ -332,7 +354,7 @@ class BackupService:
                 with dest_path.open("wb") as dest:
                     os.chmod(dest_path, 0o600)
                     dest.write(plaintext)
-        return manifest
+        return manifest, legacy_receipt
 
     @staticmethod
     def _member_is_symlink(archive: zipfile.ZipFile, name: str) -> bool:
@@ -429,11 +451,33 @@ class BackupService:
         backups.sort(key=lambda x: x['created_at'], reverse=True)
         return backups
 
-    def restore_backup(self, filename: str, db_url: Optional[str] = None, *, offline: bool = False) -> Dict:
-        """Restore with writers stopped; preserve the mounted data directory."""
+    def restore_backup(
+        self,
+        filename: str,
+        db_url: Optional[str] = None,
+        *,
+        offline: bool = False,
+        legacy_allowance_sha256: Optional[str] = None,
+    ) -> Dict:
+        """Restore with writers stopped; preserve the mounted data directory.
+
+        ``legacy_allowance_sha256`` is the C4-SIG compatibility procedure: the
+        operator explicitly pins one archive's sha256 to restore a legacy
+        *unsigned* archive that a configured verification keyring would
+        otherwise reject. Normal restore never passes it (see the runbook);
+        the consumed allowance is reported in the result for auditing.
+        """
         if not offline:
             raise RuntimeError("Restore requires the offline recovery command with all application writers stopped")
         archive_path = self.resolve_backup_path(filename)
+        if (
+            legacy_allowance_sha256 is not None
+            and backup_crypto.archive_sha256(archive_path) != legacy_allowance_sha256.strip().lower()
+        ):
+            raise RuntimeError(
+                f"Restore refused: {archive_path.name} sha256 does not match the pinned "
+                "legacy allowance digest (the archive changed after the allowance was granted)"
+            )
         work = Path(tempfile.mkdtemp(prefix=".restore-", dir=self.backup_dir))
         target = Path("./data")
         data_work = None
@@ -443,7 +487,7 @@ class BackupService:
         keep_recovery = False
         try:
             payload = work / "payload"
-            manifest = self._extract_archive(archive_path, payload)
+            manifest, legacy_receipt = self._extract_archive(archive_path, payload, legacy_allowance_sha256)
             dump = payload / "database.sql"
             data = payload / "data"
             if not dump.is_file() and not data.is_dir():
@@ -473,12 +517,20 @@ class BackupService:
                 database_attempted = True
                 if not self._try_mysql_restore(db_url, dump):
                     raise RuntimeError("Failed to restore database dump with mysql client")
-            return {
+            result = {
                 "filename": archive_path.name,
                 "db_restored": dump.is_file(),
                 "data_restored": data.is_dir(),
                 "encrypted": bool(manifest.get("encrypted", False)),
             }
+            if legacy_receipt is not None:
+                result["legacy_unsigned_allowance"] = legacy_receipt
+                logger.warning(
+                    "Restored %s under consumed legacy unsigned-backup allowance (sha256 %s)",
+                    archive_path.name,
+                    legacy_receipt["sha256"],
+                )
+            return result
         except Exception as exc:
             rollback_errors = []
             if database_attempted:
@@ -511,6 +563,46 @@ class BackupService:
                 shutil.rmtree(work, ignore_errors=True)
                 if data_work is not None:
                     shutil.rmtree(data_work, ignore_errors=True)
+
+    def _new_backup_path(self, filename: str) -> Path:
+        """Validate a not-yet-existing target name with resolve_backup_path's rules."""
+        allowed = frozenset(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
+        )
+        if (
+            not filename
+            or len(filename) > 255
+            or not filename[0].isalnum()
+            or not filename.endswith(".zip")
+            or any(character not in allowed for character in filename)
+        ):
+            raise ValueError("Invalid backup filename")
+        destination = (self.backup_dir / filename).resolve()
+        if destination.parent != self.backup_dir:
+            raise ValueError("Invalid backup filename")
+        if destination.exists():
+            raise RuntimeError(f"Destination archive already exists: {filename}")
+        return destination
+
+    def resign_legacy_backup(self, filename: str, new_filename: str) -> Dict:
+        """Publish a signed copy of a legacy unsigned archive (C4-SIG procedure).
+
+        The source is left byte-for-byte intact so the pinned allowance digest
+        stays checkable; the copy carries an Ed25519 signature and is verified
+        fail-closed before publication, so it restores via the normal path.
+        """
+        source = self.resolve_backup_path(filename)
+        destination = self._new_backup_path(new_filename)
+        info = backup_crypto.resign_archive(source, destination)
+        logger.warning(
+            "Re-signed legacy backup %s (sha256 %s) -> %s (sha256 %s, signing key %s)",
+            source.name,
+            backup_crypto.archive_sha256(source),
+            destination.name,
+            info["sha256"],
+            info["signing_key_id"],
+        )
+        return info
 
     def delete_backup(self, filename: str) -> bool:
         """Delete a backup file"""

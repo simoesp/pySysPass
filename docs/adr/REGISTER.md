@@ -152,6 +152,7 @@ This register tracks all Architectural Decision Records for pySysPass.
   - Recovery testing automation
 - **Related Threats:** T-IDI-07
 - **Related Security Findings:** Backup encryption not mandatory, no integrity verification
+- **Amendment (owner decision 2026-11-28 §6, C4-SIG):** A configured verification keyring implies the Ed25519 manifest signature is required; missing/unknown/invalid signatures fail closed with no unsigned-restore fallback. Legacy unsigned archives restore only through the explicit per-archive sha256-pinned allowance (operator command, audited, re-signing recommended). Documented in `docs/adr/0013a-backup-signature-policy-and-legacy-unsigned-archives.md`; pinned by `tests/test_backup_signature_downgrade.py` (23 tests). The pre-existing pin `test_backup_legacy_unsigned_restores_when_not_required` asserted the overruled downgrade and was reworked for the new policy.
 
 ### ADR-0014: Emergency Authentication and Offline Recovery Access
 - **Status:** Proposed (behaviours implemented 2026-11-27, IMPL-041)

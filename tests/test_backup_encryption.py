@@ -660,6 +660,16 @@ def test_backup_unsigned_when_required_fails(tmp_path, monkeypatch):
 
 
 def test_backup_legacy_unsigned_restores_when_not_required(tmp_path, monkeypatch):
+    """C4-SIG (owner decision 2026-11-28 §6) reworks this pre-existing pin.
+
+    It asserted the exact behavior §6 overruled: an unsigned archive
+    restoring via a NORMAL restore while a verification keyring is
+    configured ("not required"). Under the new policy a configured
+    keyring IMPLIES the requirement, so the sanctioned way this archive
+    restores is the explicit per-archive legacy allowance. The allowance
+    path (digest-pinned, audited, GCM/HMAC still enforced) is now pinned
+    here and in tests/test_backup_signature_downgrade.py.
+    """
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(backup_crypto.KEYRING_ENV, str(_keyring(tmp_path)))
     monkeypatch.delenv(backup_crypto.EXCEPTION_ENV, raising=False)
@@ -671,13 +681,24 @@ def test_backup_legacy_unsigned_restores_when_not_required(tmp_path, monkeypatch
     _data_dir(tmp_path)
     service = BackupService(backup_dir=str(tmp_path / "backups"))
     backup = service.create_full_backup()
+    digest = backup_crypto.archive_sha256(Path(backup["path"]))
 
     import shutil
+    # Normal restore fails closed: the keyring implies the signature policy.
     shutil.rmtree(tmp_path / "data")
     (tmp_path / "data").mkdir()
-    result = service.restore_backup(backup["filename"], offline=True)
+    with pytest.raises(RuntimeError, match="signature|authenticity"):
+        service.restore_backup(backup["filename"], offline=True)
+
+    # The legacy procedure restores the digest-pinned archive with integrity.
+    shutil.rmtree(tmp_path / "data")
+    (tmp_path / "data").mkdir()
+    result = service.restore_backup(
+        backup["filename"], offline=True, legacy_allowance_sha256=digest
+    )
     assert result["data_restored"] is True
     assert result["encrypted"] is True
+    assert result["legacy_unsigned_allowance"]["sha256"] == digest
 
 
 def test_backup_signed_optional_verification_succeeds(tmp_path, monkeypatch):

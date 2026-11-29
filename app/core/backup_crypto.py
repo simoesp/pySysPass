@@ -28,7 +28,14 @@ Ed25519 manifest signing (IMPL-009):
 - Optional signing keyring via ``BACKUP_SIGNING_KEYRING``
 - Signature over canonical JSON manifest (excluding ``signature`` field)
 - Included in manifest as base64-encoded ``signature`` field
-- Verified on restore when ``BACKUP_VERIFICATION_KEYRING`` provided
+- A configured verification keyring (``BACKUP_VERIFICATION_KEYRING``) or
+  ``BACKUP_REQUIRE_SIGNATURE`` makes the signature mandatory: missing,
+  unknown-key or invalid signatures fail closed (C4-SIG: a keyring alone
+  implies the requirement, so a manifest stripped of both ``signature`` and
+  ``signing_key_id`` cannot downgrade to an unsigned restore)
+- Legacy unsigned archives: only ``verify_archive_with_legacy_allowance``
+  (per-archive sha256 allowance, operator command, audit record) restores
+  them; normal restore never consults it
 """
 from __future__ import annotations
 
@@ -36,10 +43,12 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import stat
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -187,6 +196,23 @@ HMAC_ALGORITHM = "SHA256"
 SIGNING_KEYRING_ENV = "BACKUP_SIGNING_KEYRING"
 VERIFICATION_KEYRING_ENV = "BACKUP_VERIFICATION_KEYRING"
 REQUIRE_SIGNATURE_ENV = "BACKUP_REQUIRE_SIGNATURE"
+
+
+class BackupSignatureInvalid(BackupCryptoError):
+    """The Ed25519 manifest signature is missing, unknown or does not verify.
+
+    Named so operators and tooling can distinguish authenticity failures from
+    keyring or GCM failures; it subclasses the backup error family (which is
+    a RuntimeError), so every existing ``except RuntimeError`` /
+    ``pytest.raises(RuntimeError)`` caller keeps catching it.
+    """
+
+
+LEGACY_ALLOWANCE_ENV = "BACKUP_LEGACY_UNSIGNED_SHA256"
+LEGACY_AUDIT_PATH_ENV = "BACKUP_LEGACY_AUDIT_LOG"
+LEGACY_AUDIT_ACTION = "backup.legacy.unsigned.allowance"
+
+logger = logging.getLogger(__name__)
 
 
 def compute_hmac_sha256(data: bytes, key: bytes) -> bytes:
@@ -415,51 +441,64 @@ def verify_archive_before_extract(
                     raise RuntimeError("Backup HMAC verification failed: archive tampered or corrupted")
             
             # 3. Ed25519 signature verification (authenticity policy):
+            #   - a configured verification keyring (argument or env) IMPLIES
+            #     the signature is required: a missing signature fails closed,
+            #     so an archive whose manifest was stripped of both `signature`
+            #     and `signing_key_id` can never downgrade to an unsigned
+            #     restore (the HMAC covers ciphertexts, not the manifest);
             #   - an explicit requirement (BACKUP_REQUIRE_SIGNATURE) fails
-            #     closed: a keyring must exist and the manifest must carry a
-            #     valid signature;
-            #   - otherwise, if a verification keyring is configured, the
-            #     signature is optional in spirit but never weakly accepted:
-            #     present signatures must verify (and their key must be
-            #     known), so a tampered or foreign signature blocks restore
-            #     instead of being skipped.
+            #     closed the same way even without a keyring, and demands one
+            #     before verification can run;
+            #   - no path falls back to unsigned restoration after a
+            #     signature failure: present signatures must resolve to a
+            #     known key and verify or the restore is blocked.
+            # Legacy unsigned archives are NOT exempted here: the only way an
+            # unsigned archive passes a configured keyring is the explicit
+            # per-archive allowance of `verify_archive_with_legacy_allowance`
+            # (digest-pinned, audited), which normal restore never consults.
             sig_required = require_signature or os.environ.get(REQUIRE_SIGNATURE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
             verify_kr_path = verification_keyring or os.environ.get(VERIFICATION_KEYRING_ENV)
-            
+
             signature_b64 = manifest.get("signature")
             has_signature = signature_b64 is not None
-            
-            if sig_required:
+
+            if sig_required and not has_signature:
                 # Explicit policy: the manifest must be signed and verifiable.
-                if not has_signature:
-                    raise RuntimeError("Backup manifest missing signature (authenticity verification failed)")
-                if not verify_kr_path:
-                    raise RuntimeError("Signature verification required but no verification keyring provided")
-            
-            if verify_kr_path and (has_signature or "signing_key_id" in manifest):
+                raise BackupSignatureInvalid(
+                    "Backup manifest missing signature (authenticity verification failed)"
+                )
+            if sig_required and not verify_kr_path:
+                raise BackupSignatureInvalid(
+                    "Signature verification required but no verification keyring provided"
+                )
+            if verify_kr_path and not has_signature:
+                raise BackupSignatureInvalid(
+                    "Backup manifest missing signature (authenticity verification failed)"
+                )
+
+            if verify_kr_path:
                 # A configured verification keyring never weakly accepts a
-                # signature: when the manifest declares a signing key, the
-                # signature must be present, resolve to a known key and
-                # verify — a stripped, tampered or foreign signature blocks
-                # restore instead of being silently skipped. Archives that
-                # were never signed (no signing keyring at creation, hence no
-                # signing_key_id) pass unless the explicit requirement above
-                # rejects them.
-                if not has_signature:
-                    raise RuntimeError("Backup manifest missing signature (authenticity verification failed)")
-                
+                # signature: it must be present (checked above), resolve to a
+                # known key and verify — a stripped, tampered or foreign
+                # signature blocks restore instead of being silently skipped.
                 try:
                     signature = base64.b64decode(signature_b64)
                 except Exception as exc:
-                    raise RuntimeError(f"Backup manifest signature is not valid base64: {exc}") from exc
-                
+                    raise BackupSignatureInvalid(
+                        f"Backup manifest signature is not valid base64: {exc}"
+                    ) from exc
+
                 pub_keys = load_verification_keyring(verify_kr_path)
                 key_id = manifest.get("signing_key_id")
                 if not key_id or key_id not in pub_keys:
-                    raise RuntimeError(f"Backup signing key '{key_id}' not found in verification keyring")
-                
+                    raise BackupSignatureInvalid(
+                        f"Backup signing key '{key_id}' not found in verification keyring"
+                    )
+
                 if not verify_manifest_signature(manifest, pub_keys[key_id], signature):
-                    raise RuntimeError("Backup signature verification failed: manifest tampered or wrong key")
+                    raise BackupSignatureInvalid(
+                        "Backup signature verification failed: manifest tampered or wrong key"
+                    )
             # else: no verification keyring configured - nothing to
             # authenticate against
             
@@ -469,6 +508,265 @@ def verify_archive_before_extract(
         if isinstance(exc, zipfile.BadZipFile):
             raise RuntimeError(f"Backup archive verification failed: BadZipFile - {exc}") from exc
         raise RuntimeError(f"Backup archive verification failed: {exc}") from exc
+
+
+# ── Legacy unsigned-archive compatibility procedure (C4-SIG) ─────────────────
+
+def _raw_member_bytes(archive: zipfile.ZipFile, item: zipfile.ZipInfo) -> bytes:
+    """Return the member payload as bytes (decompressed ciphertext).
+
+    Re-emitting the returned bytes with ``compress_type=ZIP_STORED`` via
+    :func:`_write_raw_member` keeps the member payload bit-for-bit identical
+    to the source archive — recompressing an already-deflated ciphertext
+    member would change it and break the manifest HMAC the signed copy must
+    still pass.
+    """
+    with archive.open(item, "r") as handle:
+        return handle.read()
+
+
+def _write_raw_member(archive: zipfile.ZipFile, item: zipfile.ZipInfo, data: bytes) -> None:
+    """Write ``data`` preserving ``item`` name/metadata, stored uncompressed."""
+    new_info = zipfile.ZipInfo(filename=item.filename, date_time=item.date_time)
+    new_info.compress_type = zipfile.ZIP_STORED
+    new_info.external_attr = item.external_attr
+    new_info.create_system = item.create_system
+    archive.writestr(new_info, data)
+
+
+def archive_sha256(archive_path: Path) -> str:
+    """Return the lowercase hex sha256 of the raw archive bytes.
+
+    This is the identity a legacy allowance is pinned to: it covers the
+    ciphertexts, the manifest and the ZIP framing, so any edit after the
+    operator pinned the digest silently voids the allowance.
+    """
+    digest = hashlib.sha256()
+    with open(archive_path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _record_legacy_allowance(record: dict) -> None:
+    """Emit the audit/warning record for one consumed legacy allowance.
+
+    A logger warning is always emitted; additionally a JSONL record is
+    appended to the operator-configured audit file when usable. Failure to
+    write the file must never mask the verification outcome, so write errors
+    are downgraded to a warning rather than raised.
+    """
+    logger.warning(
+        "legacy unsigned backup allowance consumed: %s", json.dumps(record, sort_keys=True)
+    )
+    path = os.environ.get(LEGACY_AUDIT_PATH_ENV, "").strip()
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError as exc:
+        logger.warning("legacy allowance audit record not persisted to %s: %s", path, exc)
+
+
+def verify_archive_with_legacy_allowance(
+    archive_path: Path,
+    expected_sha256: str,
+    encryption_keyring: Optional[str] = None,
+    verification_keyring: Optional[str] = None,
+) -> dict:
+    """Explicit operator procedure for a legacy *unsigned* archive (C4-SIG).
+
+    This is the ONLY sanctioned way an unsigned archive passes when a
+    verification keyring is configured. It cannot weaken normal verification:
+    it is a separate entry point that normal restore never consults, it
+    applies to exactly one archive (pinned by sha256 of the raw bytes, never
+    a global switch), and it still enforces the AES-256-GCM key
+    authentication and HMAC integrity of the encrypted payload.
+
+    ``expected_sha256`` must name the given archive (case-insensitive hex);
+    any other unsigned archive is rejected. Returns a receipt recording the
+    consumed allowance, the archive digest and its manifest key ids.
+    """
+    recorded = (expected_sha256 or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", recorded):
+        raise RuntimeError(
+            "Legacy allowance requires the archive's 64-hex-digit sha256 digest"
+        )
+    actual = archive_sha256(archive_path)
+    if not hmac.compare_digest(actual, recorded):
+        raise RuntimeError(
+            f"Legacy allowance does not match this archive: sha256 {actual} "
+            f"!= pinned {recorded}"
+        )
+    try:
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            manifest = (
+                json.loads(archive.read(MANIFEST_NAME).decode("utf-8"))
+                if MANIFEST_NAME in archive.namelist()
+                else {}
+            )
+    except (OSError, ValueError, zipfile.BadZipFile, KeyError) as exc:
+        raise RuntimeError(f"Legacy allowance rejected unreadable archive: {exc}") from exc
+    if manifest.get("signature") is not None:
+        raise RuntimeError(
+            "Legacy allowance is only for unsigned archives; this archive is signed"
+        )
+
+    # Full verification with the requirement relaxed; a configured
+    # verification keyring is STILL loaded and must yield usable public keys
+    # before anything is accepted.
+    record = verify_archive_relaxed(
+        archive_path,
+        encryption_keyring=encryption_keyring,
+        verification_keyring=verification_keyring,
+    )
+
+    receipt = {
+        "action": LEGACY_AUDIT_ACTION,
+        "archive": archive_path.name,
+        "sha256": actual,
+        "encrypted": record["encrypted"],
+        "hmac_verified": record["encrypted"],  # HMAC is enforced for every encrypted archive
+        "key_id": record["key_id"],
+        "signed_at_creation": record["signing_key_id"] is not None,
+        "restored_unsigned": True,
+        "authorized_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _record_legacy_allowance(receipt)
+    return receipt
+
+
+def verify_archive_relaxed(
+    archive_path: Path,
+    encryption_keyring: Optional[str] = None,
+    verification_keyring: Optional[str] = None,
+) -> dict:
+    """One-shot verification for a digest-pinned legacy archive (internal).
+
+    Identical integrity checks to :func:`verify_archive_before_extract`, but
+    a missing signature is tolerated; a present signature must still resolve
+    to a known key and verify, and a configured verification keyring must
+    still load. Internal because callers must pin the archive digest first —
+    never use it directly to restore untrusted input.
+    """
+    try:
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            manifest = (
+                json.loads(archive.read(MANIFEST_NAME).decode("utf-8"))
+                if MANIFEST_NAME in archive.namelist()
+                else {}
+            )
+            encrypted = bool(manifest.get("encrypted"))
+            signature_b64 = manifest.get("signature")
+            key_id = manifest.get("key_id")
+            signing_key_id = manifest.get("signing_key_id")
+    except (OSError, ValueError, zipfile.BadZipFile, KeyError) as exc:
+        raise RuntimeError(f"Legacy allowance rejected unreadable archive: {exc}") from exc
+
+    if encrypted:
+        try:
+            verify_archive_before_extract(
+                archive_path,
+                encryption_keyring=encryption_keyring,
+                verification_keyring=verification_keyring,
+                require_signature=False,
+            )
+        except RuntimeError as exc:
+            if "missing signature" not in str(exc):
+                raise
+    elif signature_b64 is None:
+        raise RuntimeError(
+            "Legacy allowance applies only to encrypted archives with a manifest; "
+            "this archive is unencrypted (use the BACKUP_ALLOW_UNENCRYPTED exception path)"
+        )
+    if signature_b64 is not None:
+        # Anomalies keep full authenticity enforcement: the present signature
+        # must resolve to a known key and verify, keyring mandatory.
+        verify_archive_before_extract(
+            archive_path,
+            encryption_keyring=encryption_keyring,
+            verification_keyring=verification_keyring,
+            require_signature=True,
+        )
+    else:
+        allow_kr = verification_keyring or os.environ.get(VERIFICATION_KEYRING_ENV)
+        if not allow_kr:
+            raise RuntimeError(
+                "Legacy allowance requires a configured verification keyring "
+                "(otherwise the archive was never subject to the signature policy)"
+            )
+        try:
+            load_verification_keyring(allow_kr)
+        except BackupCryptoError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"Legacy allowance: verification keyring unusable: {exc}") from exc
+
+    return {
+        "encrypted": encrypted,
+        "key_id": key_id,
+        "signing_key_id": signing_key_id,
+    }
+
+
+def resign_archive(
+    source: Path,
+    destination: Path,
+    signing_keyring: Optional[str] = None,
+    key_id: Optional[str] = None,
+) -> dict:
+    """Create a signed copy of a legacy unsigned archive (does not modify ``source``).
+
+    The copy keeps every original member byte-for-byte, carries a manifest
+    that adds only the Ed25519 ``signature`` and ``signing_key_id`` fields,
+    and then passes normal (fail-closed) verification with ``require_signature``
+    before the destination is renamed into place. Returns the new archive's
+    sha256 and signing key id so the operator can record the provenance chain
+    (legacy sha256 -> signed sha256).
+    """
+    path = signing_keyring or os.environ.get(SIGNING_KEYRING_ENV)
+    if not path:
+        raise RuntimeError(
+            f"Re-signing requires a signing keyring (argument or {SIGNING_KEYRING_ENV})"
+        )
+    sig_key_id, private_key = load_signing_keyring(path, key_id=key_id)
+    try:
+        with zipfile.ZipFile(source, "r") as archive:
+            if MANIFEST_NAME not in archive.namelist():
+                raise RuntimeError(
+                    "Only manifest archives can be re-signed; this archive predates manifests"
+                )
+            manifest = json.loads(archive.read(MANIFEST_NAME).decode("utf-8"))
+            if manifest.get("signature") is not None:
+                raise RuntimeError("Archive already carries a signature; nothing to re-sign")
+            entries = [item for item in archive.infolist() if item.filename != MANIFEST_NAME]
+            # Read the *raw stored* bytes of each member and re-emit them with
+            # compress_type=STORED: recompressing a deflated ciphertext member
+            # would change the archived bytes and break the HMAC/GCM checks the
+            # signed copy must still pass unchanged.
+            payload = [(item, _raw_member_bytes(archive, item)) for item in entries]
+        # sign_manifest() canonicalizes by REMOVING unsigned/stable-excluded
+        # fields in place; sign a copy so the written manifest still carries
+        # backup_size exactly as the source had it.
+        signature = sign_manifest(dict(manifest), private_key)
+        manifest["signature"] = base64.b64encode(signature).decode("ascii")
+        manifest["signing_key_id"] = sig_key_id
+        staging = destination.with_name(destination.name + ".tmp")
+        with zipfile.ZipFile(staging, "w", compression=zipfile.ZIP_DEFLATED) as out:
+            for item, data in payload:
+                _write_raw_member(out, item, data)
+            out.writestr(MANIFEST_NAME, json.dumps(manifest, indent=2))
+        verify_archive_before_extract(
+            staging,
+            encryption_keyring=None,
+            verification_keyring=os.environ.get(VERIFICATION_KEYRING_ENV),
+            require_signature=True,
+        )
+        staging.replace(destination)
+    except (OSError, ValueError, zipfile.BadZipFile, KeyError) as exc:
+        raise RuntimeError(f"Re-signing failed: {exc}") from exc
+    return {"filename": destination.name, "path": str(destination), "sha256": archive_sha256(destination), "signing_key_id": sig_key_id}
 
 
 # ── Public Keyring Loaders ───────────────────────────────────────────────────

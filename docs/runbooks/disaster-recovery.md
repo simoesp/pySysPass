@@ -620,6 +620,30 @@ This runbook documents procedures for recovering pySysPass from various disaster
 
 ---
 
+## Signature enforcement and legacy unsigned archives (C4-SIG)
+
+When `BACKUP_VERIFICATION_KEYRING` (or `BACKUP_REQUIRE_SIGNATURE`) is
+configured, the Ed25519 manifest signature is **mandatory**: a missing,
+foreign or invalid signature fails closed and there is no fallback to
+unsigned restoration. Archives created before manifest signing existed
+therefore cannot be restored by the normal path.
+
+Restore such an archive with the dedicated compatibility command — the
+allowance is pinned to exactly one archive (its sha256), integrity checks
+(GCM key authentication + HMAC) still run, every use is audited, and
+`--re-sign` publishes a signed copy for future normal restores:
+
+```bash
+sha256sum backups/syspass_full_backup_XXXX.zip
+python -m app.restore_legacy_backup syspass_full_backup_XXXX.zip \
+    --sha256 <digest> --re-sign --confirm-stopped
+```
+
+Full policy, guarantees and failure modes:
+`docs/adr/0013a-backup-signature-policy-and-legacy-unsigned-archives.md`.
+
+---
+
 ## Scenario 9: Historical Backup Restoration After Key Rotation
 
 **Description:** Restoring from old backup encrypted with previous backup encryption key.
