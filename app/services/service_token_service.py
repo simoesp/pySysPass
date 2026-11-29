@@ -226,11 +226,33 @@ class ServiceTokenService:
 
         return True
 
-    def get_vault_context(self, service_id: str) -> dict:
-        """Get the decrypted vault context for a service."""
+    def get_vault_context(self, service_id: str, *, required_scope: Optional[str] = None) -> dict:
+        """Get the decrypted vault context for a service.
+
+        SEC-P4 (ADR-0010 §4): when ``required_scope`` is given it is checked
+        against the service identity's effective scopes *before* any vault
+        material is read or provisioned; without the scope the call raises
+        ``ServiceTokenScopeDeniedError`` before any vault material is read or
+        provisioned (the caller's bearer dependency enforces the same rule for
+        a route-level scope claim, but this gate also holds for callers that
+        invoke the service directly, and it is what makes the check run before
+        decryption).
+        """
+        if required_scope is not None:
+            account = self.db.query(ServiceAccount).filter_by(service_id=service_id).first()
+            if account is None:
+                raise ServiceVaultError(f"unknown service '{service_id}'")
+            token = self.db.query(AuthTokenMetadata).filter_by(service_id=service_id).first()
+            token_scopes = json.loads(token.scopes) if token is not None and token.scopes else []
+            if required_scope not in token_scopes:
+                # A denied /auth leaves no live vault material behind: the
+                # context row is only ever sealed by a scoped read (lazy
+                # provisioning above), and nothing was sealed on this path.
+                raise ServiceTokenScopeDeniedError(
+                    f"Service token lacks required scope: {required_scope}"
+                )
         vault_service = ServiceVaultContextService(self.db)
         context_row = vault_service.get_valid_context(service_id, renew=True)
-
         try:
             payload = decrypt_service_vault_context(
                 bytes(context_row.encrypted_context), bytes(context_row.encrypted_with_key)

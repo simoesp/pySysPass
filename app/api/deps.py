@@ -1,5 +1,6 @@
 """Centralized FastAPI dependencies for auth and role checks."""
 import hmac
+from typing import Optional
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -125,6 +126,28 @@ def _resolve_api_token(db: Session, token_value: str, request: Request) -> dict:
     }
 
 
+def _service_route_scopes(request: Request) -> Optional[list[str]]:
+    """Per-route service-token scope requirements (ADR-0010 §4, SEC-P4).
+
+    Establishing the vault context (``POST /auth``) and reading vault material
+    (``GET /vault/{id}/password``) are credential disclosures, so they require
+    the ``read`` scope. The check runs inside the bearer-resolution dependency
+    — before the route handler, and therefore before any vault material is
+    touched. Other service-account routes carry no scope requirement here
+    (admin routes are gated by ``require_admin`` instead).
+    """
+    route = request.scope.get("route")
+    template = getattr(route, "path", request.url.path)
+    if not template.startswith("/api/"):
+        template = "/api/v1" + template
+    if template.startswith("/api/v1/service-accounts"):
+        if request.method == "POST" and template.endswith("/auth"):
+            return ["read"]
+        if request.method == "GET" and "/vault/" in template and template.endswith("/password"):
+            return ["read"]
+    return None
+
+
 def _resolve_service_token(db: Session, token_value: str, request: Request) -> dict:
     """Authenticate a service account token and return its service context.
 
@@ -149,7 +172,7 @@ def _resolve_service_token(db: Session, token_value: str, request: Request) -> d
         service_token_service = ServiceTokenService(db)
         token_ctx: ServiceTokenContext = service_token_service.validate_service_token(
             token_value,
-            required_scopes=None,  # Route-level scope deps enforce per-endpoint scope
+            required_scopes=_service_route_scopes(request),
         )
     except ServiceTokenInvalidError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service token")

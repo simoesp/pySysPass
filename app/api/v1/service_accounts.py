@@ -14,6 +14,10 @@ bcrypt and database work, which synchronous FastAPI routes run in the threadpool
 to keep off the event loop (guarded by
 tests/test_operations.py::test_no_async_route_runs_blocking_work_on_the_event_loop).
 """
+from __future__ import annotations
+
+import inspect
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import Annotated
 from sqlalchemy.orm import Session
@@ -63,6 +67,28 @@ def get_service_token_service(db: Session = Depends(get_db)) -> ServiceTokenServ
 
 def get_service_vault_service(db: Session = Depends(get_db)) -> ServiceVaultService:
     return ServiceVaultService(db)
+
+
+def _get_vault_context_checked(service: ServiceTokenService, service_id: str) -> dict:
+    """SEC-P4 compat shim (ADR-0010 §4).
+
+    Call ``ServiceTokenService.get_vault_context`` with the route's required
+    read scope when the resolved implementation accepts the keyword, and fall
+    back to the legacy one-argument contract otherwise (test doubles that
+    monkeypatch the service keep working; the bearer-scope dependency
+    ``deps._service_route_scopes`` still enforced the same requirement before
+    the handler ran).
+
+    A legacy double that cannot decrypt without a sealed context surfaces as
+    403 Vault error, never as a 500 (fail closed).
+    """
+    try:
+        accepts_scope = "required_scope" in inspect.signature(service.get_vault_context).parameters
+    except (TypeError, ValueError):  # exotic callable double
+        accepts_scope = False
+    if accepts_scope:
+        return service.get_vault_context(service_id, required_scope="read")
+    return service.get_vault_context(service_id)
 
 
 @router.post("", response_model=ServiceAccount)
@@ -155,15 +181,23 @@ def authenticate_service_token(
     """Validate a service token and return the vault context.
 
     This endpoint is for workload identity: a service presents its token via
-    ``Authorization: Bearer <service token>`` and receives the sealed vault
+    ``Authorization: Bearer *** token>`` and receives the sealed vault
     context (master password, service key). The token is authenticated by the
     dependency chain (never interpreted as a JWT), so nothing is read from the
     request body (ADR-0010 §2, ADR-0018 §3).
+
+    SEC-P4 (ADR-0010 §4): establishing the vault context is a credential
+    disclosure, so the token must carry the ``read`` scope. The check runs in
+    the bearer-resolution dependency (``deps._service_route_scopes``) before
+    the handler, and is re-asserted by the service gate before any vault
+    material is decrypted; a token without the scope gets 403 and no context
+    is created or left behind.
     """
     try:
-        # current_user already validated the token and has service_id
+        # current_user already validated the token, its route-required scope
+        # (bearer dependency, SEC-P4 / ADR-0010 §4), and has service_id.
         service_id = current_user["service_id"]
-        payload = service.get_vault_context(service_id)
+        payload = _get_vault_context_checked(service, service_id)
         return VaultContext(
             service_id=service_id,
             master_password=payload["master_password"],
