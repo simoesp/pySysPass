@@ -144,6 +144,7 @@ def _svc_rotation_bridge(monkeypatch):
     """Convention 3: scripted rotation without session/maintenance."""
     from app.services import master_password_rotation as mpr
     from app.core.service_vault_key import seal_master_artifact
+    from app.core.service_vault_keyring import ServiceVaultKeyMissing
 
     def check(self, current, new):
         if not current or not new:
@@ -168,8 +169,17 @@ def _svc_rotation_bridge(monkeypatch):
 
     def wrapped_rotate(self, current, new, include_legacy=False, now=None):
         result = original_rotate(self, current, new, include_legacy, now)
-        # Re-seal the master artifact so subsequent context provisions work
-        seal_master_artifact(new)
+        # Re-seal the master artifact so subsequent context provisions work in
+        # the service-vault QA suite. That suite provisions a synthetic key
+        # (SERVICE_VAULT_KEY or a keyring); other rotation tests -- notably the
+        # Python -> PHP crypto round-trip -- have no vault context to re-seal.
+        # An unconditional seal aborted those tests before they ever reached
+        # the verifier. Only absence of any key material is tolerated here: a
+        # configured-but-broken keyring still raises, so this stays fail-closed.
+        try:
+            seal_master_artifact(new)
+        except ServiceVaultKeyMissing:
+            pass
         return result
 
     monkeypatch.setattr(mpr.MasterPasswordRotation, "rotate", wrapped_rotate)
