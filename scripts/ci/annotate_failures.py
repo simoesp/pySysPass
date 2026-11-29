@@ -16,11 +16,18 @@ import xml.etree.ElementTree as ET
 MAX_ANNOTATIONS = 10
 # GitHub actions/toolkit caps annotations at 10 per check-run and drops any
 # beyond that, so a card-level cap of 40 would silently lose #11 onward.
-UNSAFE_IN_TITLE = re.compile(r"[,\r\n%]")
+# GitHub's workflow-command parser splits the header at the first '::' inside
+# attribute values (non-greedy props group), so ':' must be escaped as %3A in
+# file/line/title. ',' '%' and newlines are also unsafe in attribute values.
+UNSAFE_IN_TITLE = re.compile(r"[,\r\n]")
 # Anything that looks like a secret name, or an inline assignment to one,
 # gets its value masked before it reaches an annotation.
 SECRET_NAME = re.compile(r"(?i)(secret|token|password|passwd|api[_-]?key|private[_-]?key|keyring)")
-SECRET_ASSIGN = re.compile(r"((?:[A-Za-z0-9_\-]*(?:key|token|secret|password|passwd)[A-Za-z0-9_\-]*)\s*[=:]\s*)(\S+)")
+# Matches both 'name=value'/'name: value' AND 'name value' (space-separated)
+# where the name contains key/token/secret/password/passwd.
+SECRET_ASSIGN = re.compile(
+    r"(?i)((?:[A-Za-z0-9_\-]*(?:key|token|secret|password|passwd)[A-Za-z0-9_\-]*)\s*(?:[=:]?\s*))(\S+)"
+)
 
 
 def mask(text: str) -> str:
@@ -29,9 +36,18 @@ def mask(text: str) -> str:
 
 def emit(kind: str, message: str, file_path: str = "", line: str = "", title: str = "") -> None:
     # GitHub's parser reads annotation properties up to the first ',' or the
-    # end of the header, so attribute values must not contain commas, '%' or
-    # newlines (parameter-mapping characters also stay escaped).
-    clean = lambda v: UNSAFE_IN_TITLE.sub(" ", v) if v else v  # noqa: E731
+    # end of the header, so attribute values must not contain commas, '%',
+    # newlines, or ':' (which splits the non-greedy props group). Escape ':'
+    # as %3A in attribute values; message body may keep '::'.
+    def clean(v: str) -> str:
+        if not v:
+            return v
+        # Escape '%' first so the later %3A / %25 substitutions survive.
+        v = v.replace("%", "%25")
+        v = UNSAFE_IN_TITLE.sub(" ", v)  # remaining: ',' and newlines
+        v = v.replace(":", "%3A")  # escape ':' in attribute values
+        return v
+
     attrs = ",".join(f"{k}={clean(v)}" for k, v in (("file", file_path), ("line", line), ("title", title)) if v)
     message = message.replace("%", "%25").replace("\r", " ").replace("\n", " ")
     print(f"::{kind}{(' ' + attrs) if attrs else ''}::{message}")
@@ -84,7 +100,10 @@ def annotate_shell(log_path: str, tail: int = 20) -> int:
         r"(?i)(error|fail|refused|denied|timeout|Traceback|Exception|exit code|not found|unavailable)"
     )
     relevant = [ln for ln in lines if diagnostic.search(ln)]
-    chosen = (relevant or lines)[-tail:]
+    # Fallback when no diagnostic lines exist. A diagnostic-heavy log can
+    # exceed the per-check-run cap, so keep only the last MAX_ANNOTATIONS
+    # relevant lines here (matches annotate_junit's cap semantics).
+    chosen = (relevant or lines)[-min(tail, MAX_ANNOTATIONS):]
     for i, ln in enumerate(chosen, 1):
         if len(ln) > 300:
             ln = ln[:300] + "…"

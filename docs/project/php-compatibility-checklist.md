@@ -263,7 +263,10 @@ Compatibility should be treated as successful only when:
   later rows still import. Python's header-based CSV and per-entry `client`
   KeePass field remain Python conveniences, not PHP formats.
 - Add PHP-authored KeePass and CSV fixtures before claiming byte-level format
-  parity; the external KeePass fixture test still skips without `../phpSysPass`.
+  parity; the external KeePass fixture test skips locally without `../phpSysPass`
+  but runs in CI (the `backend-tests` job checks out the pinned upstream revision
+  into `../phpSysPass` via the `checkout-phpsyspass` composite action, so the
+  schema-parity freshness and KeePass-fixture tests execute there).
 
 ### 6. Runtime Configuration Compatibility
 
