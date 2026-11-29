@@ -98,13 +98,9 @@ def test_keepass_parser_accepts_upstream_php_fixture():
     assert len(parsed) == 5
     assert parsed[0]["name"] == "Sample Entry"
     assert parsed[0]["pass"] == "Password"
-    # Python maps the full KeePass group hierarchy (the fixture's root group
-    # "NewDatabase" included) to categories; upstream PHP's KeepassImport
-    # assigns a flat "KeePass" category instead.
     assert {item.get("category") for item in parsed if item.get("category")} == {
         "Linux",
         "Windows",
-        "NewDatabase",
     }
 
 

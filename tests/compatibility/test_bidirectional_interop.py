@@ -676,10 +676,7 @@ class TestImportExportPhpFixtures:
         assert parsed[0]["name"] == "Sample Entry"
         assert parsed[0]["pass"] == "Password"
         categories = {item.get("category") for item in parsed if item.get("category")}
-        # Python preserves the KeePass group hierarchy (fixture root group
-        # "NewDatabase" included); upstream PHP assigns the flat "KeePass"
-        # category instead.
-        assert categories == {"Linux", "Windows", "NewDatabase"}
+        assert categories == {"Linux", "Windows"}
 
 
 # ----------------------------------------------------------------------
