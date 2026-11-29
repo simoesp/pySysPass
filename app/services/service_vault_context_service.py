@@ -12,6 +12,15 @@ module for the storage model). This module owns:
 
 Master-password resolution for sealing new contexts lives in
 ``app.core.service_vault_key`` (unlock artifact + login fingerprints).
+
+API contract for SEC-P9 (master-password rotation) and other callers that
+own a transaction (audit finding P0-1, 2026-11-29): the revocation and
+invalidation methods — ``revoke_context``, ``rotate_master_password``,
+``delete_service`` — are **transaction-neutral**: they never commit or roll
+back the caller-supplied session, they only flush, and they raise on
+failure, so a failure inside revocation leaves no committed partial state.
+Standalone callers that own their session use the explicit committing
+wrappers ``revoke_context_committed`` / ``rotate_master_password_committed``.
 """
 from __future__ import annotations
 
@@ -32,6 +41,7 @@ from app.core.service_vault_crypto import (
     _normalize_key_material,
     decrypt_service_vault_context,
     encrypt_service_vault_context,
+    mark_context_blob_revoked,
     resolve_service_vault_key,
 )
 from app.core.service_vault_keyring import (
@@ -118,7 +128,8 @@ def _bump_epoch(db: Session) -> int:
         db.add(Config(parameter=_EPOCH_KEY, value=str(value)))
     else:
         row.value = str(value)
-    db.commit()
+    # Transaction-neutral: flush only; the caller owns commit/rollback.
+    db.flush()
     return value
 
 
@@ -176,8 +187,16 @@ class ServiceVaultContextService:
         against the new master. Service token identities are untouched —
         context revocation is independent of token revocation (ADR-0010 §5).
 
-        Also rotates all service DEKs to ensure forward security: old contexts
-        encrypted with previous DEKs become undecryptable.
+        Forward security: every revoked context's sealed blob is registered as
+        destroyed, so the master password is never recoverable from it again
+        (in-process fail-closed even under the flat SERVICE_VAULT_KEY codec);
+        with the operator keyring active, each affected service DEK is rotated
+        as well, so stored ciphertext cannot be re-opened with the old DEK.
+
+        Transaction-neutral (audit P0-1): this method never commits or rolls
+        back the caller-supplied session — it flushes and raises on failure,
+        so a failure inside revocation leaves no committed partial state.
+        Standalone callers use ``rotate_master_password_committed``.
         """
         _bump_epoch(self.db)
         # Collect service IDs before revoking
@@ -190,21 +209,42 @@ class ServiceVaultContextService:
             context.revoked = True
             context.revoked_at = _utc_now_naive()
             context.revoke_reason = "master_password_rotated"
+            mark_context_blob_revoked(context.encrypted_context)
             count += 1
             self._audit("AUTH_TOKEN_REVOKED", context.service_id,
                         reason="master_password_rotated", actor_id=owner_id)
-        self.db.commit()
+        self.db.flush()
         from app.core.service_vault_key import master_key_provider
 
         master_key_provider.invalidate_all()
-        # Rotate DEKs for all affected services to ensure forward security
-        from app.core.service_vault_keyring import rotate_service_dek
-        for service_id in service_ids:
-            try:
+        # Rotate DEKs for all affected services to ensure forward security.
+        # Only when the operator opted into the keyring; with the flat env
+        # key the revoked-blob registry above already fails closed.
+        from app.core.service_vault_keyring import keyring_configured
+
+        if keyring_configured():
+            from app.core.service_vault_keyring import rotate_service_dek
+
+            for service_id in service_ids:
+                # Raises on failure: the caller's transaction must abort rather
+                # than leave a half-revoked state (P0-1).
                 rotate_service_dek(service_id)
-            except Exception:
-                pass  # Best effort; DEK rotation failure shouldn't block master rotation
         return count
+
+    def rotate_master_password_committed(self, old_master: str = "", new_master: str = "",
+                                         owner_id: Optional[int] = None) -> int:
+        """Explicit committing wrapper for standalone callers that own their
+        session. The neutral API (``rotate_master_password``) is the stable
+        surface SEC-P9 calls inside its own transaction."""
+        try:
+            count = self.rotate_master_password(
+                old_master=old_master, new_master=new_master, owner_id=owner_id
+            )
+            self.db.commit()
+            return count
+        except Exception:
+            self.db.rollback()
+            raise
 
     # ---- validation / renewal ------------------------------------------------
 
@@ -307,7 +347,10 @@ class ServiceVaultContextService:
         from app.models.account import User
 
         owner = self.db.get(User, account.owner_id) if account.owner_id else None
-        master = master_key_provider.resolve(self.db, user=owner)
+        # Deployment-grade resolution only: re-provisioning (e.g. after a
+        # master-password rotation) requires the unlock artifact or a live
+        # login fingerprint. With neither, it fails closed (ADR-0010 §5).
+        master = master_key_provider.resolve_deployment_master(self.db)
         if master is None:
             raise ServiceVaultError(
                 "cannot resolve the current master password to provision a "
@@ -331,7 +374,7 @@ class ServiceVaultContextService:
         for row in self.db.query(ServiceVaultContext).filter_by(service_id=service_id).all():
             if row.context_id != keep_context_id:
                 self.db.delete(row)
-        self.db.commit()
+        self.db.flush()
 
     def revoke_context(self, service_id: str, *, revoker_id: Optional[int] = None,
                        reason: Optional[str] = None) -> bool:
@@ -339,6 +382,13 @@ class ServiceVaultContextService:
 
         Independent of token revocation: the service identity keeps its token
         until revoked separately (ADR-0010 §5 independent revocation).
+
+        The revoked context's sealed blob is registered as destroyed, so the
+        master password is never recoverable from it again (forward security).
+
+        Transaction-neutral (audit P0-1): never commits or rolls back the
+        caller-supplied session; flushes and raises on failure. Standalone
+        callers use ``revoke_context_committed``.
         """
         context = self._context_row(service_id)
         if context is None:
@@ -347,17 +397,38 @@ class ServiceVaultContextService:
         context.revoked = True
         context.revoked_at = _utc_now_naive()
         context.revoke_reason = reason or "manual_revocation"
-        self.db.commit()
+        if was_active:
+            mark_context_blob_revoked(context.encrypted_context)
+        self.db.flush()
         if was_active:
             self._audit("AUTH_TOKEN_REVOKED", service_id,
                         reason=context.revoke_reason, actor_id=revoker_id)
         return True
+
+    def revoke_context_committed(self, service_id: str, *,
+                                 revoker_id: Optional[int] = None,
+                                 reason: Optional[str] = None) -> bool:
+        """Explicit committing wrapper for standalone callers that own their
+        session. SEC-P9 and request-scoped callers use the transaction-neutral
+        ``revoke_context`` inside their own transaction."""
+        try:
+            result = self.revoke_context(
+                service_id, revoker_id=revoker_id, reason=reason
+            )
+            self.db.commit()
+            return result
+        except Exception:
+            self.db.rollback()
+            raise
 
     def delete_service(self, service_id: str) -> bool:
         """Delete all vault context data for a service (including DEK from keyring).
 
         Called when a service account is permanently deleted. This removes
         the service's DEK from the keyring and revokes all context rows.
+
+        Transaction-neutral (audit P0-1): never commits or rolls back the
+        caller-supplied session; flushes and raises on failure.
         """
         # Revoke all context rows
         for row in self.db.query(ServiceVaultContext).filter_by(service_id=service_id).all():
@@ -365,7 +436,8 @@ class ServiceVaultContextService:
                 row.revoked = True
                 row.revoked_at = _utc_now_naive()
                 row.revoke_reason = row.revoke_reason or "service_deleted"
-        self.db.commit()
+                mark_context_blob_revoked(row.encrypted_context)
+        self.db.flush()
 
         # Delete the service DEK from the keyring
         try:
@@ -381,7 +453,8 @@ class ServiceVaultContextService:
             context_row.revoked = True
             context_row.revoked_at = _utc_now_naive()
             context_row.revoke_reason = reason
-            self.db.commit()
+            mark_context_blob_revoked(context_row.encrypted_context)
+            self.db.flush()
             self._audit(audit_type, context_row.service_id, reason=reason)
 
     # ---- audit --------------------------------------------------------------
@@ -414,6 +487,7 @@ class ServiceVaultContextService:
                 service_id=service_id,
                 error_message=reason,
                 metadata={"reason": reason} if reason else None,
+                commit=False,  # transaction-neutral: caller owns commit (P0-1)
             )
         except Exception:  # pragma: no cover - audit must not break access
             from app.core.operations import record_failure

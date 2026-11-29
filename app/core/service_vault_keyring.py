@@ -48,10 +48,65 @@ _KEY_LENGTH = 32  # AES-256
 _IV_LENGTH = 12   # AES-GCM standard nonce
 _KEY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 KEYRING_ENV = "SERVICE_VAULT_KEYRING_PATH"
+#: System-wide keyring (root-owned deployments).
+SYSTEM_KEYRING_PATH = Path("/etc/syspass/service-vault-keyring.json")
+#: Legacy default: the checkout's config/ directory.
+CHECKOUT_KEYRING_PATH = BASE_DIR / "config" / "service-vault-keyring.json"
 DEFAULT_KEYRING_PATHS = (
-    Path("/etc/syspass/service-vault-keyring.json"),
-    BASE_DIR / "config" / "service-vault-keyring.json",
+    SYSTEM_KEYRING_PATH,
+    CHECKOUT_KEYRING_PATH,
 )
+
+
+def xdg_config_keyring_path() -> Path:
+    """Per-user keyring location honoring the XDG base directory spec.
+
+    ``$XDG_CONFIG_HOME/syspass/service-vault-keyring.json`` (default
+    ``~/.config/syspass/...``). This is the non-destructive location for
+    unprivileged processes when the system path is not writable (T-CFG-05).
+    """
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "syspass" / "service-vault-keyring.json"
+
+
+def default_keyring_candidates() -> list[Path]:
+    """Additive fallback chain for the default keyring location.
+
+    Order: system path (``/etc/syspass``) when usable, then the XDG per-user
+    config dir, then the checkout's ``config/``. The first *usable* candidate
+    wins; usability is probed non-destructively (no directories are created
+    just to choose a path).
+    """
+    return [SYSTEM_KEYRING_PATH, xdg_config_keyring_path(), CHECKOUT_KEYRING_PATH]
+
+
+def _path_usable(path: Path) -> bool:
+    """Non-destructive usability probe.
+
+    An existing file counts only when it is readable *and* actually holds
+    keyring key material (a stray/partial file must not shadow the fallback
+    chain); otherwise the nearest existing ancestor directory must be
+    writable so the keyring can be created there.
+    """
+    try:
+        if path.exists():
+            return os.access(path, os.R_OK) and _file_has_key_material(path)
+        probe = path.parent
+        while not probe.exists():
+            if probe.parent == probe:
+                return False
+            probe = probe.parent
+        return os.access(probe, os.W_OK)
+    except OSError:
+        return False
+
+
+def _first_usable_default_path() -> Path:
+    candidates = default_keyring_candidates()
+    for candidate in candidates:
+        if _path_usable(candidate):
+            return candidate
+    return candidates[-1]
 
 # Process-local cache
 _keyring_cache: Optional[dict] = None
@@ -91,9 +146,13 @@ def keyring_configured() -> bool:
 def _keyring_path(explicit: Optional[str] = None) -> Path:
     """Resolve the keyring file path.
 
-    Only returns a path when explicitly requested via argument or
-    SERVICE_VAULT_KEYRING_PATH env var. Default paths are not auto-discovered
-    for activation (see keyring_configured()).
+    Precedence: explicit argument, then ``SERVICE_VAULT_KEYRING_PATH``, then
+    the first usable default candidate (system path, XDG per-user config dir,
+    checkout config — see ``default_keyring_candidates``). Default paths are
+    not auto-discovered for activation (see ``keyring_configured``); the
+    fallback chain only selects *where* an explicitly requested keyring lives,
+    non-destructively, so unprivileged processes never hit an unwritable
+    default (T-CFG-05).
     """
     global _keyring_path_cache
     if _keyring_path_cache is not None:
@@ -104,9 +163,10 @@ def _keyring_path(explicit: Optional[str] = None) -> Path:
         _keyring_path_cache = Path(candidate)
         return _keyring_path_cache
 
-    # No explicit configuration - return the first default path for creation
-    # but this path is NOT considered "configured" for keyring_configured()
-    _keyring_path_cache = DEFAULT_KEYRING_PATHS[0]
+    # No explicit configuration - pick the first usable default path for
+    # creation, but this path is NOT considered "configured" for
+    # keyring_configured().
+    _keyring_path_cache = _first_usable_default_path()
     return _keyring_path_cache
 
 
@@ -204,7 +264,8 @@ def _get_keyring() -> dict:
         if not path.is_file():
             raise ServiceVaultKeyMissing(
                 "No service vault keyring configured: set "
-                f"{KEYRING_ENV} to a keyring file (checked {', '.join(str(p) for p in DEFAULT_KEYRING_PATHS)})"
+                f"{KEYRING_ENV} to a keyring file (checked "
+                f"{', '.join(str(p) for p in default_keyring_candidates())})"
             )
         _keyring_cache = _load_keyring(path)
         return _keyring_cache

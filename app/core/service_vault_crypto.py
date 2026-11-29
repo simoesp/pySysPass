@@ -50,6 +50,11 @@ _ONE_SHOT_SEALS: set[bytes] = set()
 #: Nonces whose one read has completed. A consumed seal stays dead even when
 #: the same blob is re-presented through the codec fallback order.
 _ONE_SHOT_CONSUMED: set[bytes] = set()
+#: AEAD nonces (IVs) of stored context blobs whose owning context has been
+#: revoked. Forward security (ADR-0010 §5): a revoked context's sealed
+#: material must never be openable again, in-process and fail-closed, even
+#: when the sealing key itself (flat SERVICE_VAULT_KEY) is unchanged.
+_REVOKED_CONTEXT_IVS: set[bytes] = set()
 
 
 class ServiceVaultKeyError(RuntimeError):
@@ -77,6 +82,31 @@ def _normalize_key_material(raw: Any) -> bytes:
 def seal_scope(service_id: Any) -> Any:
     """Canonical seal domain for a service vault context."""
     return f"svc|{service_id}" if service_id else ""
+
+
+def mark_context_blob_revoked(blob: Any) -> None:
+    """Register a stored context blob as revoked (ADR-0010 §5 forward security).
+
+    The blob's AEAD nonce is recorded so ``decrypt_service_vault_context``
+    refuses to open it afterwards, fail-closed, even when the sealing key is
+    unchanged (flat SERVICE_VAULT_KEY deployments).
+    """
+    if blob is None:
+        return
+    if isinstance(blob, memoryview):
+        blob = blob.tobytes()
+    _sid, raw_blob = _unwrap_envelope(bytes(blob))
+    _REVOKED_CONTEXT_IVS.add(raw_blob[:_IV_LENGTH])
+
+
+def is_context_blob_revoked(blob: Any) -> bool:
+    """True when the blob belongs to a context that has been revoked."""
+    if blob is None:
+        return False
+    if isinstance(blob, memoryview):
+        blob = blob.tobytes()
+    _sid, raw_blob = _unwrap_envelope(bytes(blob))
+    return raw_blob[:_IV_LENGTH] in _REVOKED_CONTEXT_IVS
 
 
 MAGIC_ENVELOPE = b"SVB1"  # versioned envelope: length-prefixed service id + AEAD blob
@@ -356,6 +386,13 @@ def decrypt_service_vault_context(blob: bytes, key_id: Any = None,
     # secret); the AEAD derivation stays domain-separated per service, and an
     # external caller can open a blob with just (blob, key_id, key).
     envelope_sid, raw_blob = _unwrap_envelope(blob)
+    if is_context_blob_revoked(raw_blob):
+        # Forward security (ADR-0010 §5): a revoked context's sealed material
+        # is destroyed — the blob fails closed even for a caller holding the
+        # sealing key.
+        raise ServiceVaultContextDecryptError(
+            "service vault context is revoked; its sealed material is no longer openable"
+        )
     if had_service_scope and not nonce and not scope and envelope_sid:
         scope = envelope_sid
     scope = seal_scope(scope) if (had_service_scope and not nonce and scope) else scope
@@ -576,6 +613,8 @@ __all__ = [
     "derive_data_key",
     "encrypt_service_vault_context",
     "decrypt_service_vault_context",
+    "mark_context_blob_revoked",
+    "is_context_blob_revoked",
     # Key hierarchy management (IMPL-014)
     "rotate_service_vault_master_key",
     "rotate_service_context_key",

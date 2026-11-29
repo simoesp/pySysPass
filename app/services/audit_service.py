@@ -157,6 +157,7 @@ class AuditService:
         session_id: Optional[str] = None,
         service_id: Optional[str] = None,
         metadata: Optional[dict] = None,
+        commit: bool = True,
     ) -> AuditEvent:
         """Log an audit event with integrity protection and redaction.
 
@@ -166,6 +167,11 @@ class AuditService:
         - Sensitive data redaction
         - HMAC signature for tamper detection
         - Database persistence
+
+        ``commit=False`` keeps the event in the caller's transaction
+        (flush only) — required by transaction-neutral callers such as the
+        service-vault revocation API (audit P0-1: no committed partial
+        state on failure).
         """
         request_id = request_id or _generate_request_id()
         event_id = _generate_event_id()
@@ -231,7 +237,10 @@ class AuditService:
         )
 
         self.db.add(event)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
 
         logger.info(
             "Audit event logged: %s (type=%s, actor=%s, result=%s)",

@@ -132,8 +132,8 @@ class ServiceAccountService:
                 )
             from app.core.service_vault_key import master_key_provider
 
-            if master_key_provider.resolve(self.db, user=owner) is None:
-                # No live login fingerprint and no deployment artifact: the
+            if master_key_provider.resolve_deployment_master(self.db) is None:
+                # No deployment artifact and no live login fingerprint: the
                 # master was carried by hand, so the event is operator-scoped.
                 bootstrap_source = "operator_bootstrap"
         if master is None and login_password:
@@ -312,7 +312,9 @@ class ServiceAccountService:
         meta.revoked_at = _utc_now_naive()
         meta.revoke_reason = reason
         self.db.commit()
-        ServiceVaultContextService(self.db).revoke_context(
+        # Standalone flow: use the explicit committing wrapper (the neutral
+        # revoke_context rides the caller's transaction, audit P0-1).
+        ServiceVaultContextService(self.db).revoke_context_committed(
             service_id, revoker_id=revoked_by, reason=reason or "token_revoked"
         )
         return True

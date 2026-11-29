@@ -207,6 +207,21 @@ class MasterKeyProvider:
                 return candidate
         return None
 
+    def resolve_deployment_master(self, db) -> Optional[str]:
+        """Deployment-grade master resolution: unlock artifact or a live login
+        fingerprint only.
+
+        Unlike ``resolve`` this never takes the DEBUG per-user-copy fallback.
+        Callers that must fail closed without a fresh provisioning grant —
+        e.g. re-provisioning a service vault context after a master-password
+        rotation — use this: with no artifact and no live fingerprint it
+        returns None (ADR-0010 §5, GOV-002 §18.4).
+        """
+        master = self._from_artifact()
+        if master and _matches_master_hash(db, master):
+            return master
+        return self._from_latest_login(db)
+
     def _from_artifact(self) -> Optional[str]:
         path = _artifact_path()
         if not path.exists():
