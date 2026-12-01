@@ -38,6 +38,29 @@ if SUITE_MYSQL_URL:
 
     bootstrap_database(engine)
 
+    # Build the complete Alembic migration chain on top of the PHP schema
+    # bootstrap, exactly as production builds the database
+    # (schemas/dbstructure.sql -> alembic upgrade head).  The Alembic-only
+    # tables (service_accounts, service_auth_tokens, service_vault_contexts,
+    # audit_*, emergency_credentials, PluginData) are absent from the PHP
+    # schema; without them _reset_mysql_tables() probes raise MySQL 1146 and
+    # abort every db_session setup.  Stamp at 002 (PHP schema/views already
+    # exist) then upgrade to head (003 emergency_credentials, 004 audit_logging,
+    # 005 service_accounts), all under the coordinated schema-mutation lock in
+    # alembic/env.py (schema_lock, ADR-0016).  The skip-missing-tables
+    # tolerance in _reset_mysql_tables() stays as defence-in-depth only.
+    from alembic.config import Config
+    from alembic import command
+
+    _db_url = engine.url.render_as_string(hide_password=False)
+    os.environ["DATABASE_URL"] = _db_url
+    from app.core.config import settings
+
+    settings.DATABASE_URL = _db_url
+    _alembic_cfg = Config("alembic.ini")
+    command.stamp(_alembic_cfg, "002")
+    command.upgrade(_alembic_cfg, "head")
+
     @atexit.register
     def _drop_suite_database() -> None:
         engine.dispose()
