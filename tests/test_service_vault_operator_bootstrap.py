@@ -91,7 +91,7 @@ def test_operator_bootstrap_revocation_is_audited(vault_user, db_session):
     from app.services.service_account_service import ServiceAccountService
     from app.services.service_vault_context_service import (
         ServiceVaultContextService,
-        ServiceVaultContextRevoked,
+        ServiceVaultContextRevokedError,
     )
 
     result = ServiceAccountService(db_session).create_service_account(
@@ -102,7 +102,7 @@ def test_operator_bootstrap_revocation_is_audited(vault_user, db_session):
     assert vault.get_valid_context(result["service_id"]) is not None
 
     assert vault.revoke_context(result["service_id"], reason="key_compromise")
-    with pytest.raises(ServiceVaultContextRevoked):
+    with pytest.raises(ServiceVaultContextRevokedError):
         vault.get_valid_context(result["service_id"])
 
     from app.models.audit import AuditEvent, AuditEventType

@@ -264,7 +264,7 @@ class ServiceVaultContextService:
             raise ServiceVaultError(f"unknown service '{service_id}'")
         token = self.db.query(AuthTokenMetadata).filter_by(service_id=service_id).first()
         if token is None or token.revoked or not account.enabled:
-            raise ServiceIdentityDisabled(
+            raise ServiceIdentityDisabledError(
                 f"service identity '{account.service_name}' is disabled or revoked"
             )
         now = _utc_now_naive()
@@ -272,7 +272,7 @@ class ServiceVaultContextService:
             # Token expiration revokes the vault context with it (ADR-0010 §5).
             self._revoke_row(context_row=self._context_row(service_id),
                              reason="token_expired", audit_type="AUTH_TOKEN_REVOKED")
-            raise ServiceVaultContextRevoked(
+            raise ServiceVaultContextRevokedError(
                 f"service token for '{account.service_name}' has expired; context revoked"
             )
 
@@ -288,7 +288,7 @@ class ServiceVaultContextService:
                 self._audit("AUTH_SERVICE_TOKEN_ISSUED", service_id,
                             reason="reprovisioned_after_master_rotation")
                 return context
-            raise ServiceVaultContextRevoked(
+            raise ServiceVaultContextRevokedError(
                 f"service vault context for '{account.service_name}' is revoked"
             )
 
@@ -310,7 +310,7 @@ class ServiceVaultContextService:
             return context
 
         if context.expires_at is not None and now >= context.expires_at:
-            raise ServiceVaultContextExpired(
+            raise ServiceVaultContextExpiredError(
                 f"service vault context for '{account.service_name}' has expired "
                 "(absolute lifetime)"
             )
@@ -318,7 +318,7 @@ class ServiceVaultContextService:
                                           DEFAULT_INACTIVITY_TIMEOUT_HOURS))
         anchor = context.last_used_at or context.created_at
         if anchor is not None and now >= anchor + timedelta(hours=timeout_hours):
-            raise ServiceVaultContextExpired(
+            raise ServiceVaultContextExpiredError(
                 f"service vault context for '{account.service_name}' is inactive "
                 f"(>{timeout_hours:g}h without use)"
             )
@@ -501,9 +501,9 @@ __all__ = [
     "ServiceAccount",
     "ServiceVaultContextService",
     "ServiceVaultError",
-    "ServiceVaultContextExpired",
-    "ServiceVaultContextRevoked",
-    "ServiceIdentityDisabled",
+    "ServiceVaultContextExpiredError",
+    "ServiceVaultContextRevokedError",
+    "ServiceIdentityDisabledError",
     "ServiceAccountError",
     "DEFAULT_CONTEXT_LIFETIME_HOURS",
     "DEFAULT_INACTIVITY_TIMEOUT_HOURS",
