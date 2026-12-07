@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Test the emergency credentials creation logic."""
-import sys
+"""Test the emergency credentials creation logic (ported from root-level test_emergency_creation.py)."""
+
 import os
-sys.path.insert(0, '/srv/pySysPass')
-os.chdir('/srv/pySysPass')
+import secrets
+import sys
+from datetime import UTC, datetime, timedelta
+from sqlalchemy.orm import Session
 
 from app.db.base import engine
 from app.models.account import EmergencyCredentials
 from app.services.auth_service import get_password_hash
-from datetime import UTC, datetime, timedelta
-from sqlalchemy.orm import Session
-import secrets
+
 
 # Test creating a break-glass account
 username = "test-break-glass-1"
@@ -28,14 +28,14 @@ try:
         db.delete(existing)
         db.commit()
 
-    password_hash = get_password_hash(password).encode('utf-8')
+    password_hash = get_password_hash(password).encode("utf-8")
     password_salt = secrets.token_bytes(32)
 
     account = EmergencyCredentials(
         username=username,
         password_hash=password_hash,
         password_salt=password_salt,
-        mfa_secret=mfa_secret.encode('utf-8'),
+        mfa_secret=mfa_secret.encode("utf-8"),
         mfa_enabled=True,
         enabled=True,
         is_recovery_account=is_recovery,
@@ -46,7 +46,7 @@ try:
     db.refresh(account)
 
     recovery_token = secrets.token_hex(32)
-    account.recovery_token = recovery_token.encode('utf-8')
+    account.recovery_token = recovery_token.encode("utf-8")
     account.recovery_token_expires_at = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=24)
     db.commit()
 
@@ -77,14 +77,14 @@ try:
         db.delete(existing)
         db.commit()
 
-    password_hash = get_password_hash(password2).encode('utf-8')
+    password_hash = get_password_hash(password2).encode("utf-8")
     password_salt = secrets.token_bytes(32)
 
     account = EmergencyCredentials(
         username=username2,
         password_hash=password_hash,
         password_salt=password_salt,
-        mfa_secret=mfa_secret2.encode('utf-8'),
+        mfa_secret=mfa_secret2.encode("utf-8"),
         mfa_enabled=True,
         enabled=True,
         is_recovery_account=True,
@@ -95,7 +95,7 @@ try:
     db.refresh(account)
 
     recovery_token = secrets.token_hex(32)
-    account.recovery_token = recovery_token.encode('utf-8')
+    account.recovery_token = recovery_token.encode("utf-8")
     account.recovery_token_expires_at = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=24)
     db.commit()
 

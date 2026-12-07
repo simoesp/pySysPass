@@ -38,4 +38,4 @@ try:
     s = Settings(AUDIT_HMAC_KEY="my-audit-hmac-key")
     print(f'Test 4 PASS: Settings with AUDIT_HMAC_KEY = {s.AUDIT_HMAC_KEY}')
 except Exception as e:
-    print(f'Test 4 FAIL: {e}')
+    print(f"Test 4 FAIL: {e}")
