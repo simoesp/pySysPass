@@ -84,9 +84,13 @@ def list_audit_events(
     actor_type: Optional[str] = Query(None, description="Filter by actor type: user, service, admin, unknown"),
     actor_id: Optional[int] = Query(None, description="Filter by actor ID"),
     actor_username: Optional[str] = Query(None, description="Filter by actor username"),
-    resource_type: Optional[str] = Query(None, description="Filter by resource type: account, user, group, config, token"),
+    resource_type: Optional[str] = Query(
+        None, description="Filter by resource type: account, user, group, config, token"
+    ),
     resource_id: Optional[int] = Query(None, description="Filter by resource ID"),
-    operation_action: Optional[str] = Query(None, description="Filter by operation: read, write, delete, export, admin"),
+    operation_action: Optional[str] = Query(
+        None, description="Filter by operation: read, write, delete, export, admin"
+    ),
     ip_address: Optional[str] = Query(None, description="Filter by IP address"),
     from_timestamp: Optional[datetime] = Query(None, description="Start time (ISO8601)"),
     to_timestamp: Optional[datetime] = Query(None, description="End time (ISO8601)"),

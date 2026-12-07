@@ -166,7 +166,7 @@ class TestSpoofingThreats:
         from app.services.two_factor_service import TwoFactorStore, TwoFactorService
         store = TwoFactorStore(db_session, get_encryption_service(), master_pass=master_password)
         store.disable(test_user.id)
-        
+
         secret = TwoFactorService.generate_secret()
         store.start_setup(test_user.id, secret)
         store.enable(test_user.id, ["1111122222"])

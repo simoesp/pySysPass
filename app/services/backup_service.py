@@ -207,10 +207,10 @@ class BackupService:
         payload_files = sorted(
             path for path in staging.rglob("*") if path.is_file()
         )
-        
+
         # Collect encrypted member ciphertexts for HMAC computation
         encrypted_ciphertexts = []
-        
+
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for path in payload_files:
                 name = path.relative_to(staging).as_posix()
@@ -229,14 +229,14 @@ class BackupService:
                         "size": len(plaintext),
                     }
                     encrypted_ciphertexts.append(ciphertext)
-            
+
             # Compute HMAC-SHA256 over concatenated encrypted ciphertexts (IMPL-008)
             if not exception and encrypted_ciphertexts:
                 hmac_key = key  # Use the current encryption key for HMAC
                 hmac_data = b"".join(encrypted_ciphertexts)
                 hmac_digest = backup_crypto.compute_hmac_sha256(hmac_data, hmac_key)
                 manifest["hmac"] = base64.b64encode(hmac_digest).decode("ascii")
-            
+
             # Sign manifest with Ed25519 if signing keyring provided (IMPL-009)
             signing_keyring = os.environ.get(backup_crypto.SIGNING_KEYRING_ENV)
             if signing_keyring and not exception:
@@ -273,19 +273,19 @@ class BackupService:
         plaintext archives).
         """
         target_dir = target_dir.resolve()
-        
+
         # Verify archive integrity and authenticity before extraction (IMPL-008/009)
         encryption_keyring = os.environ.get(backup_crypto.KEYRING_ENV)
         verification_keyring = os.environ.get(backup_crypto.VERIFICATION_KEYRING_ENV)
         require_signature = os.environ.get(backup_crypto.REQUIRE_SIGNATURE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
-        
+
         backup_crypto.verify_archive_before_extract(
             archive_path,
             encryption_keyring=encryption_keyring,
             verification_keyring=verification_keyring,
             require_signature=require_signature,
         )
-        
+
         with zipfile.ZipFile(archive_path, "r") as archive:
             names = [n for n in archive.namelist() if n.strip("/") != backup_crypto.MANIFEST_NAME]
             manifest = self._read_manifest(archive_path) or {}

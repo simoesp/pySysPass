@@ -119,7 +119,7 @@ def test_open_wrong_key_raises():
     key_a = bytes.fromhex(KEY_HEX_A)
     key_b = bytes.fromhex(KEY_HEX_B)
     ct, nonce, tag = backup_crypto.seal_bytes(b"secret", key_a)
-    with pytest.raises(backup_crypto.BackupDecryptionFailed, match="wrong key"):
+    with pytest.raises(backup_crypto.BackupDecryptionFailedError, match="wrong key"):
         backup_crypto.open_bytes(ct, nonce, tag, key_b)
 
 
@@ -127,7 +127,7 @@ def test_open_tampered_ciphertext_raises():
     key = bytes.fromhex(KEY_HEX_A)
     ct, nonce, tag = backup_crypto.seal_bytes(b"secret", key)
     tampered = bytes([ct[0] ^ 0xFF]) + ct[1:]
-    with pytest.raises(backup_crypto.BackupDecryptionFailed, match="tampered"):
+    with pytest.raises(backup_crypto.BackupDecryptionFailedError, match="tampered"):
         backup_crypto.open_bytes(tampered, nonce, tag, key)
 
 

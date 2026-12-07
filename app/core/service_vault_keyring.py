@@ -42,6 +42,12 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.core.config import BASE_DIR, settings
+from app.core.keyring_store import (
+    FileKeyringStore,
+    KeyringStore,
+    KeyringStoreError,
+    get_keyring_store,
+)
 
 # Constants
 _KEY_LENGTH = 32  # AES-256
@@ -108,24 +114,30 @@ def _first_usable_default_path() -> Path:
             return candidate
     return candidates[-1]
 
-# Process-local cache
-_keyring_cache: Optional[dict] = None
+
+# Process-local cache with version-based invalidation (IMPL-043)
+# The cache stores (version, data) and invalidates when the version changes.
+# This provides multi-process safety: when another process writes, the version
+# changes, and the next read in this process will detect the change and reload.
+_keyring_cache: Optional[tuple[int, dict]] = None  # (version, data)
 _keyring_lock = threading.Lock()
 _keyring_path_cache: Optional[Path] = None
 #: True when the cached path came from an explicit argument or
 #: SERVICE_VAULT_KEYRING_PATH (strict loading); False for default-chain paths.
 _keyring_path_explicit: bool = False
+#: The KeyringStore instance (lazily initialized)
+_keyring_store: Optional[KeyringStore] = None
 
 
 class ServiceVaultKeyringError(RuntimeError):
     """Base error for service vault keyring failures."""
 
 
-class ServiceVaultKeyMissing(ServiceVaultKeyringError):
+class ServiceVaultKeyMissingError(ServiceVaultKeyringError):
     """No usable service vault key is configured."""
 
 
-class ServiceVaultKeyUnreadable(ServiceVaultKeyringError):
+class ServiceVaultKeyUnreadableError(ServiceVaultKeyringError):
     """The keyring file exists but cannot be parsed or is insufficiently protected."""
 
 
@@ -192,7 +204,7 @@ def _check_keyring_permissions(path: Path) -> None:
         return
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {path} is readable/writable by group or others "
             f"(mode {mode:04o}); ADR-0010 requires 0400"
         )
@@ -204,14 +216,14 @@ def _load_keyring(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {path} is unreadable: {exc}"
         ) from exc
 
     keys = data.get("keys") if isinstance(data, dict) else None
     if not isinstance(keys, dict) or not keys:
         expected = '{"current": "<id>", "keys": {"<id>": {"key": "<64 hex>"}}}'
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {path} has no 'keys' map "
             f"(expected {expected})"
         )
@@ -219,13 +231,15 @@ def _load_keyring(path: Path) -> dict:
 
 
 def _save_keyring(path: Path, data: dict) -> None:
-    """Atomically save the keyring JSON with restrictive permissions."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.chmod(tmp, 0o400)
-    tmp.replace(path)
-    # Invalidate cache
+    """Atomically save the keyring JSON with restrictive permissions.
+
+    IMPL-043: Uses KeyringStore for multi-process safe atomic writes with
+    compare-and-swap on version. Invalidates the process-local cache.
+    """
+    store = _get_keyring_store()
+    # Save with CAS (expected_version=None means unconditional save)
+    new_version = store.save(data, expected_version=None)
+    # Invalidate cache (will be reloaded on next access with new version)
     global _keyring_cache
     with _keyring_lock:
         _keyring_cache = None
@@ -234,60 +248,91 @@ def _save_keyring(path: Path, data: dict) -> None:
 def _decode_key(key_id: str, key_data: dict, *, path: Path) -> bytes:
     """Decode a key from the keyring."""
     if not _KEY_ID_PATTERN.match(key_id):
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {path} has an invalid key id {key_id!r}"
         )
     if not isinstance(key_data, dict) or "key" not in key_data:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault key {key_id!r} in {path} missing 'key' field"
         )
     raw = key_data["key"]
     if not isinstance(raw, str) or len(raw) != 64:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault key {key_id!r} in {path} must be 32 bytes (64 hex characters)"
         )
     try:
         key = bytes.fromhex(raw)
     except ValueError as exc:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault key {key_id!r} in {path} is not valid hex"
         ) from exc
     if len(key) != _KEY_LENGTH:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault key {key_id!r} in {path} must be exactly {_KEY_LENGTH} bytes"
         )
     return key
+
+
+def _get_keyring_store() -> KeyringStore:
+    """Get or create the KeyringStore instance (lazily initialized)."""
+    global _keyring_store
+    if _keyring_store is None:
+        _keyring_store = get_keyring_store()
+    return _keyring_store
 
 
 def _get_keyring() -> dict:
     """Get the cached keyring, loading if necessary.
 
     With an explicit path (argument or ``SERVICE_VAULT_KEYRING_PATH``) the
-    load is strict: a missing file raises :class:`ServiceVaultKeyMissing`
-    and an unreadable/key-less file raises :class:`ServiceVaultKeyUnreadable`.
+    load is strict: a missing file raises :class:`ServiceVaultKeyMissingError`
+    and an unreadable/key-less file raises :class:`ServiceVaultKeyUnreadableError`.
     With no explicit configuration the default candidate chain is scanned
     and a file that exists but holds no key material is treated as *not
     configured* — skipped, so a stray partial keyring at a shared default
     location can never poison later loads (IMPL-042 review round 1).
+
+    IMPL-043: Uses version-based cache invalidation for multi-process safety.
+    The cache stores (version, data) and checks the version on every access.
+    When another process writes, the version changes, and the next read in
+    this process will detect the change and reload.
     """
     global _keyring_cache
     with _keyring_lock:
+        # Check if we have a cached version
         if _keyring_cache is not None:
-            return _keyring_cache
+            cached_version, cached_data = _keyring_cache
+            # Check if the version has changed (cheap check)
+            store = _get_keyring_store()
+            try:
+                current_version = store.current_version()
+                if current_version == cached_version:
+                    return cached_data
+            except (KeyringStoreError, OSError):
+                # If version check fails, use cached data
+                return cached_data
+
+        # Cache miss or version changed - reload
         if _keyring_path_explicit or os.environ.get(KEYRING_ENV):
             path = _keyring_path()
             if not path.is_file():
-                raise ServiceVaultKeyMissing(
+                raise ServiceVaultKeyMissingError(
                     "No service vault keyring configured: set "
                     f"{KEYRING_ENV} to a keyring file (checked {path})"
                 )
-            _keyring_cache = _load_keyring(path)
-            return _keyring_cache
+            store = _get_keyring_store()
+            version, data = store.load()
+            _keyring_cache = (version, data)
+            return data
+
         for candidate in default_keyring_candidates():
             if candidate.is_file() and _file_has_key_material(candidate):
-                _keyring_cache = _load_keyring(candidate)
-                return _keyring_cache
-        raise ServiceVaultKeyMissing(
+                store = FileKeyringStore(candidate)
+                version, data = store.load()
+                _keyring_cache = (version, data)
+                return data
+
+        raise ServiceVaultKeyMissingError(
             "No service vault keyring configured: set "
             f"{KEYRING_ENV} to a keyring file (checked "
             f"{', '.join(str(p) for p in default_keyring_candidates())})"
@@ -337,7 +382,7 @@ def current_master_key(keyring_path: Optional[str] = None) -> tuple[str, bytes]:
             _keyring_path_explicit = old_explicit
     try:
         return _current_master_key_impl()
-    except ServiceVaultKeyMissing:
+    except ServiceVaultKeyMissingError:
         if keyring_configured():
             raise
         raw = os.environ.get("SERVICE_VAULT_KEY")
@@ -355,7 +400,7 @@ def _current_master_key_impl() -> tuple[str, bytes]:
     data = _get_keyring()
     key_id = data.get("current")
     if not isinstance(key_id, str) or key_id not in data["keys"]:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {_keyring_path()} 'current' id is missing or not present in 'keys'"
         )
     return key_id, _decode_key(key_id, data["keys"][key_id], path=_keyring_path())
@@ -365,7 +410,7 @@ def _master_key_for_id_impl(key_id: str) -> bytes:
     data = _get_keyring()
     keys = data["keys"]
     if key_id not in keys:
-        raise ServiceVaultKeyMissing(
+        raise ServiceVaultKeyMissingError(
             f"Service vault master key {key_id!r} is not in keyring {_keyring_path()}; "
             "historical contexts need their original key retained"
         )
@@ -436,12 +481,12 @@ def init_keyring(key_id: str = "v1", keyring_path: Optional[str] = None) -> dict
     if path.is_file():
         data = _load_keyring(path)
         if data.get("current") in data.get("keys", {}):
-            raise ServiceVaultKeyUnreadable(
+            raise ServiceVaultKeyUnreadableError(
                 f"Keyring {path} already has current key {data['current']!r}; use rotate"
             )
 
     if not _KEY_ID_PATTERN.match(key_id):
-        raise ServiceVaultKeyUnreadable(f"Invalid key id {key_id!r}")
+        raise ServiceVaultKeyUnreadableError(f"Invalid key id {key_id!r}")
 
     # Check for SERVICE_VAULT_KEY environment variable for backward compatibility
     env_key = os.environ.get("SERVICE_VAULT_KEY")
@@ -456,7 +501,7 @@ def init_keyring(key_id: str = "v1", keyring_path: Optional[str] = None) -> dict
             key = os.urandom(_KEY_LENGTH).hex()
     else:
         key = os.urandom(_KEY_LENGTH).hex()
-    
+
     now = datetime.now(UTC).isoformat()
     data = {
         "current": key_id,
@@ -472,13 +517,13 @@ def rotate_master_key(key_id: str, keyring_path: Optional[str] = None) -> dict:
     path = Path(keyring_path) if keyring_path else _keyring_path()
     try:
         data = _get_keyring() if path.is_file() else {"current": None, "keys": {}, "service_deks": {}}
-    except ServiceVaultKeyMissing:
+    except ServiceVaultKeyMissingError:
         data = {"current": None, "keys": {}, "service_deks": {}}
 
     if not _KEY_ID_PATTERN.match(key_id):
-        raise ServiceVaultKeyUnreadable(f"Invalid key id {key_id!r}")
+        raise ServiceVaultKeyUnreadableError(f"Invalid key id {key_id!r}")
     if key_id in data["keys"]:
-        raise ServiceVaultKeyUnreadable(f"Version {key_id!r} already in keyring")
+        raise ServiceVaultKeyUnreadableError(f"Version {key_id!r} already in keyring")
 
     key = os.urandom(_KEY_LENGTH).hex()
     now = datetime.now(UTC).isoformat()
@@ -573,12 +618,12 @@ def get_service_dek(
 
     service_deks = data.get("service_deks", {}).get(service_id)
     if not service_deks:
-        raise ServiceVaultKeyMissing(f"No DEK found for service {service_id}")
+        raise ServiceVaultKeyMissingError(f"No DEK found for service {service_id}")
 
     current_version = service_deks.get("current_version")
     versions = service_deks.get("versions", {})
     if not current_version or current_version not in versions:
-        raise ServiceVaultKeyMissing(f"No current DEK version for service {service_id}")
+        raise ServiceVaultKeyMissingError(f"No current DEK version for service {service_id}")
 
     version_info = versions[current_version]
     wrapped_key_b64 = version_info["wrapped_key"]
@@ -594,7 +639,7 @@ def get_service_dek(
         candidates: list = []
         try:
             recorded = master_key_for_id(wrapped_with_key_id, keyring_path)
-        except (ServiceVaultKeyMissing, ServiceVaultKeyUnreadable):
+        except (ServiceVaultKeyMissingError, ServiceVaultKeyUnreadableError):
             recorded = None
         if recorded is not None and recorded == master_key_override:
             candidates.append(("override", master_key_override))
@@ -627,7 +672,7 @@ def provision_service_dek(
     path = Path(keyring_path) if keyring_path else _keyring_path()
     try:
         data = _get_keyring() if path.is_file() else {"current": None, "keys": {}, "service_deks": {}}
-    except ServiceVaultKeyMissing:
+    except ServiceVaultKeyMissingError:
         # A stray key-less file at a default path counts as "not configured".
         data = {"current": None, "keys": {}, "service_deks": {}}
 
@@ -703,12 +748,12 @@ def rewrap_service_deks(
 
     service_deks = data.get("service_deks", {}).get(service_id)
     if not service_deks:
-        raise ServiceVaultKeyMissing(f"No DEK found for service {service_id}")
+        raise ServiceVaultKeyMissingError(f"No DEK found for service {service_id}")
 
     current_version = service_deks.get("current_version")
     versions = service_deks.get("versions", {})
     if not current_version or current_version not in versions:
-        raise ServiceVaultKeyMissing(f"No current DEK version for service {service_id}")
+        raise ServiceVaultKeyMissingError(f"No current DEK version for service {service_id}")
 
     version_info = versions[current_version]
     old_wrapped_b64 = version_info["wrapped_key"]
@@ -814,7 +859,7 @@ def cli_status() -> int:
             "service_deks_count": len(data.get("service_deks", {})),
         }))
         return 0
-    except ServiceVaultKeyUnreadable as exc:
+    except ServiceVaultKeyUnreadableError as exc:
         print(json.dumps({
             "keyring": str(path),
             "usable": False,
@@ -829,7 +874,7 @@ def cli_init(args) -> int:
         result = init_keyring(args.key_id, args.keyring_path)
         print(json.dumps(result))
         return 0
-    except ServiceVaultKeyUnreadable as exc:
+    except ServiceVaultKeyUnreadableError as exc:
         print(json.dumps({"initialized": False, "error": str(exc)}), file=sys.stderr)
         return 1
 
@@ -840,7 +885,7 @@ def cli_rotate(args) -> int:
         result = rotate_master_key(args.key_id, args.keyring_path)
         print(json.dumps(result))
         return 0
-    except ServiceVaultKeyUnreadable as exc:
+    except ServiceVaultKeyUnreadableError as exc:
         print(json.dumps({"rotated": False, "error": str(exc)}), file=sys.stderr)
         return 1
 

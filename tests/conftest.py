@@ -222,7 +222,7 @@ def _svc_clock_bridge(monkeypatch):
             # 3-arg form: monkeypatch.setattr(time_module, "time", lambda)
             actual_value = args[2]
             new_args = (args[0], args[1])
-        
+
         if actual_value is not None:
             # Test is doing: monkeypatch.setattr("time.time", lambda: time.time() + offset)
             # The lambda captures `time.time` by reference, causing recursion.

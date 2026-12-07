@@ -64,15 +64,15 @@ class BackupCryptoError(RuntimeError):
     """Base error for backup encryption failures."""
 
 
-class BackupKeyMissing(BackupCryptoError):
+class BackupKeyMissingError(BackupCryptoError):
     """No usable backup encryption key is configured."""
 
 
-class BackupKeyUnreadable(BackupCryptoError):
+class BackupKeyUnreadableError(BackupCryptoError):
     """The key file exists but cannot be parsed or is insufficiently protected."""
 
 
-class BackupDecryptionFailed(BackupCryptoError):
+class BackupDecryptionFailedError(BackupCryptoError):
     """Authentication tag mismatch: wrong key or tampered/corrupted backup."""
 
 
@@ -88,7 +88,7 @@ def _keyring_path(explicit: Optional[str] = None) -> Path:
     for path in DEFAULT_KEYRING_PATHS:
         if path.is_file():
             return path
-    raise BackupKeyMissing(
+    raise BackupKeyMissingError(
         "No backup encryption key configured: set "
         f"{KEYRING_ENV} to a keyring file (checked {', '.join(str(p) for p in DEFAULT_KEYRING_PATHS)})"
     )
@@ -154,7 +154,7 @@ def key_for_id(key_id: str, keyring_path: Optional[str] = None) -> bytes:
     data = _load_keyring(path)
     keys = data["keys"]
     if key_id not in keys:
-        raise BackupKeyMissing(
+        raise BackupKeyMissingError(
             f"Backup key {key_id!r} is not in keyring {path}; historical backups "
             "need their original key retained"
         )
@@ -175,7 +175,7 @@ def open_bytes(ciphertext: bytes, nonce: bytes, tag: bytes, key: bytes) -> bytes
     try:
         return aesgcm.decrypt(nonce, ciphertext + tag, None)
     except InvalidTag as exc:
-        raise BackupDecryptionFailed(
+        raise BackupDecryptionFailedError(
             "Backup authentication failed: wrong key or the archive was "
             "tampered with or corrupted"
         ) from exc
@@ -235,25 +235,25 @@ def _load_signing_keyring(path: str, *, key_id: Optional[str] = None) -> tuple[s
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise BackupKeyUnreadable(f"Signing keyring {path} is unreadable: {exc}") from exc
-    
+
     keys = data.get("keys")
     if not isinstance(keys, dict) or not keys:
         raise BackupKeyUnreadable(f"Signing keyring {path} has no 'keys' map")
-    
+
     target_id = key_id or data.get("current")
     if not isinstance(target_id, str) or target_id not in keys:
-        raise BackupKeyMissing(f"Signing key {target_id!r} not found in keyring {path}")
-    
+        raise BackupKeyMissingError(f"Signing key {target_id!r} not found in keyring {path}")
+
     key_data = keys[target_id]
     if not isinstance(key_data, dict) or "private" not in key_data:
         raise BackupKeyUnreadable(f"Signing key {target_id!r} missing 'private' field")
-    
+
     try:
         private_bytes = base64.b64decode(key_data["private"])
         private_key = Ed25519PrivateKey.from_private_bytes(private_bytes)
     except (ValueError, Exception) as exc:
         raise BackupKeyUnreadable(f"Signing key {target_id!r} is not valid Ed25519 private key: {exc}") from exc
-    
+
     return target_id, private_key
 
 
@@ -264,11 +264,11 @@ def _load_verification_keyring(path: str) -> dict[str, Ed25519PublicKey]:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise BackupKeyUnreadable(f"Verification keyring {path} is unreadable: {exc}") from exc
-    
+
     keys = data.get("keys")
     if not isinstance(keys, dict) or not keys:
         raise BackupKeyUnreadable(f"Verification keyring {path} has no 'keys' map")
-    
+
     public_keys = {}
     for key_id, key_data in keys.items():
         if not isinstance(key_data, dict) or "public" not in key_data:
@@ -278,10 +278,10 @@ def _load_verification_keyring(path: str) -> dict[str, Ed25519PublicKey]:
             public_keys[key_id] = Ed25519PublicKey.from_public_bytes(public_bytes)
         except (ValueError, Exception):
             continue
-    
+
     if not public_keys:
         raise BackupKeyUnreadable(f"Verification keyring {path} has no valid public keys")
-    
+
     return public_keys
 
 
@@ -334,10 +334,10 @@ def verify_archive_before_extract(
             if MANIFEST_NAME not in archive.namelist():
                 # Legacy archive - no manifest, no HMAC, no signature
                 return True
-            
+
             manifest = json.loads(archive.read(MANIFEST_NAME).decode("utf-8"))
             encrypted = manifest.get("encrypted", False)
-            
+
             # 1. Verify encrypted backup authenticity and integrity, in the
             # causally correct order.
             if encrypted:
@@ -348,15 +348,15 @@ def verify_archive_before_extract(
                     expected_hmac = base64.b64decode(hmac_b64)
                 except Exception as exc:
                     raise RuntimeError(f"Backup manifest HMAC is not valid base64: {exc}") from exc
-                
+
                 ciphertexts = _collect_encrypted_member_ciphertexts(archive_path)
-                
+
                 # Load the HMAC key using the key_id from the manifest (same key used for encryption)
                 key_id = manifest.get("key_id")
                 if not key_id:
                     raise RuntimeError("Backup manifest missing key_id for HMAC verification")
                 hmac_key = key_for_id(key_id, encryption_keyring)
-                
+
                 # a) AES-256-GCM authentication of each member, keyed by the
                 # manifest key_id. This is the only check that can prove the
                 # encryption key itself is correct, and it runs BEFORE the
@@ -375,7 +375,7 @@ def verify_archive_before_extract(
                 # Malformed or missing entries are skipped here so the
                 # dedicated extraction errors still surface.
                 members = manifest.get("members", {})
-                gcm_evidence: Optional[BackupDecryptionFailed] = None
+                gcm_evidence: Optional[BackupDecryptionFailedError] = None
                 with zipfile.ZipFile(archive_path, "r") as data_archive:
                     for name, info in members.items():
                         if not info.get("encrypted"):
@@ -388,7 +388,7 @@ def verify_archive_before_extract(
                             continue  # extraction checks report malformed entries
                         try:
                             open_bytes(raw, nonce, tag, hmac_key)
-                        except BackupDecryptionFailed as exc:
+                        except BackupDecryptionFailedError as exc:
                             if gcm_evidence is None:
                                 gcm_evidence = exc
                 if gcm_evidence is not None:
@@ -407,13 +407,13 @@ def verify_archive_before_extract(
                         "Backup archive verification failed: "
                         f"{gcm_evidence}"
                     )
-                
+
                 # b) HMAC over the concatenated ciphertexts (chain-of-custody
                 # check; also covers member set/truncation anomalies) once the
                 # key itself has been authenticated.
                 if not verify_hmac_sha256(ciphertexts, hmac_key, expected_hmac):
                     raise RuntimeError("Backup HMAC verification failed: archive tampered or corrupted")
-            
+
             # 3. Ed25519 signature verification (authenticity policy):
             #   - an explicit requirement (BACKUP_REQUIRE_SIGNATURE) fails
             #     closed: a keyring must exist and the manifest must carry a
@@ -425,17 +425,17 @@ def verify_archive_before_extract(
             #     instead of being skipped.
             sig_required = require_signature or os.environ.get(REQUIRE_SIGNATURE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
             verify_kr_path = verification_keyring or os.environ.get(VERIFICATION_KEYRING_ENV)
-            
+
             signature_b64 = manifest.get("signature")
             has_signature = signature_b64 is not None
-            
+
             if sig_required:
                 # Explicit policy: the manifest must be signed and verifiable.
                 if not has_signature:
                     raise RuntimeError("Backup manifest missing signature (authenticity verification failed)")
                 if not verify_kr_path:
                     raise RuntimeError("Signature verification required but no verification keyring provided")
-            
+
             if verify_kr_path and (has_signature or "signing_key_id" in manifest):
                 # A configured verification keyring never weakly accepts a
                 # signature: when the manifest declares a signing key, the
@@ -447,24 +447,24 @@ def verify_archive_before_extract(
                 # rejects them.
                 if not has_signature:
                     raise RuntimeError("Backup manifest missing signature (authenticity verification failed)")
-                
+
                 try:
                     signature = base64.b64decode(signature_b64)
                 except Exception as exc:
                     raise RuntimeError(f"Backup manifest signature is not valid base64: {exc}") from exc
-                
+
                 pub_keys = load_verification_keyring(verify_kr_path)
                 key_id = manifest.get("signing_key_id")
                 if not key_id or key_id not in pub_keys:
                     raise RuntimeError(f"Backup signing key '{key_id}' not found in verification keyring")
-                
+
                 if not verify_manifest_signature(manifest, pub_keys[key_id], signature):
                     raise RuntimeError("Backup signature verification failed: manifest tampered or wrong key")
             # else: no verification keyring configured - nothing to
             # authenticate against
-            
+
             return True
-            
+
     except (OSError, ValueError, zipfile.BadZipFile, KeyError) as exc:
         if isinstance(exc, zipfile.BadZipFile):
             raise RuntimeError(f"Backup archive verification failed: BadZipFile - {exc}") from exc

@@ -7,6 +7,12 @@ import sys
 import warnings
 import json
 from pathlib import Path
+# Using defusedxml for XML parsing security (B314 fix)
+# ET.parse is now defusedxml.ElementTree.parse when available
+try:
+    from defusedxml import ElementTree as ET
+except ImportError:
+    import xml.etree.ElementTree as ET
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_CORS_ORIGINS_FILE = BASE_DIR / "config" / "cors-origins.json"
@@ -113,7 +119,6 @@ def _is_adopted_install(config: Settings) -> bool:
         p = Path(path)
         if p and p.exists():
             try:
-                import xml.etree.ElementTree as ET
                 root = ET.parse(p).getroot()
                 for child in root:
                     if child.tag == "passwordSalt" and child.text and child.text.strip():
@@ -175,7 +180,6 @@ def validate_production_settings(config: Settings) -> None:
                 p = Path(path)
                 if p and p.exists():
                     try:
-                        import xml.etree.ElementTree as ET
                         root = ET.parse(p).getroot()
                         for child in root:
                             if child.tag == "passwordSalt" and child.text and child.text.strip():
