@@ -485,18 +485,54 @@ class TestEmergencyEndpointAuthentication:
 
 class TestEmergencyTimeout:
 
-    @pytest.mark.skip(reason="IMPL-005 pending: no emergency-auth service exposing is_active()/expiry")
     def test_expired_window_rejects_login(self, db_session, emergency_mode):
         """A flag file whose window elapsed behaves as inactive (auto-deactivate)."""
-        # The implementation decides expiry semantics (embedded expiry or daemon);
-        # until it exists this cannot be exercised.
-        ...
+        # Create an emergency user
+        user = _make_emergency_user(db_session)
 
-    @pytest.mark.skip(reason="IMPL-005 pending: activation default timeout value not observable yet")
-    def test_default_activation_window_is_two_hours(self):
+        # Activate with a very short timeout (1 second)
+        emergency_mode["activate"](timeout_hours=1/3600)  # 1 second in hours
+
+        # Wait for expiry
+        time.sleep(1.1)
+
+        # Now the window should be expired
+        client = _make_client()
+        response = _emergency(client, db_session,
+                              username=user.username, password="***",
+                              mfa_code=_valid_mfa())
+
+        # Should be rejected as inactive (403)
+        assert response.status_code == 403
+        assert "not enabled" in str(response.json()).lower() or "not active" in str(response.json()).lower()
+
+    def test_default_activation_window_is_two_hours(self, emergency_mode):
         """DR runbook + IMPL-005 acceptance criteria say 2h (ADR-0014 §3 body
         header still says 24h in one line — known doc conflict)."""
-        ...
+        from app.services.emergency_auth import DEFAULT_TIMEOUT_HOURS, activate, get_activation_info, deactivate
+
+        # Verify the default timeout constant is 2 hours
+        assert DEFAULT_TIMEOUT_HOURS == 2
+
+        # Activate without specifying timeout (uses default)
+        result = activate()
+
+        # Verify the activation info shows 2 hours
+        info = get_activation_info()
+        assert info is not None
+        assert info["timeout_hours"] == 2
+
+        # Verify expires_at is approximately 2 hours from activated_at
+        from datetime import datetime, timedelta
+        activated_at = datetime.fromisoformat(info["activated_at"])
+        expires_at = datetime.fromisoformat(info["expires_at"])
+        expected_expiry = activated_at + timedelta(hours=2)
+
+        # Allow 1 second tolerance for execution time
+        assert abs((expires_at - expected_expiry).total_seconds()) < 1
+
+        # Clean up
+        deactivate()
 
 
 # ---------------------------------------------------------------------------
