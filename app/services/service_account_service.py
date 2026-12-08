@@ -78,8 +78,8 @@ class ServiceAccountService:
 
     def create_service_account(
         self,
-        service_name: str,
-        owner_id: int,
+        service_name: str = None,
+        owner_id: int = None,
         purpose: str = "",
         scopes: Optional[list] = None,
         resource_restrictions: Optional[dict] = None,
@@ -89,8 +89,33 @@ class ServiceAccountService:
         token_expires_hours: Optional[float] = None,
         login_password: Optional[str] = None,
         master_password: Optional[str] = None,
+        service_account=None,
     ) -> dict:
-        """Provision a service identity, token and encrypted vault context."""
+        """Provision a service identity, token and encrypted vault context.
+
+        Accepts both the original shape (service_name, owner_id, ...) and the
+        new schema-based shape (ServiceAccountCreate schema as first argument).
+        """
+        # Handle the schema-based shape: if service_name is a ServiceAccountCreate object
+        from app.schemas.service_account import ServiceAccountCreate
+        if isinstance(service_name, ServiceAccountCreate):
+            service_account = service_name
+            service_name = None
+        
+        # Handle the schema-based shape
+        if service_account is not None:
+            # This is the new shape: ServiceAccountCreate schema
+            service_name = service_account.service_name
+            owner_id = getattr(service_account, 'owner_id', None)
+            purpose = service_account.purpose or ""
+            scopes = service_account.scopes
+            resource_restrictions = service_account.resource_restrictions
+            context_lifetime_hours = service_account.context_lifetime_hours
+            inactivity_timeout_hours = service_account.inactivity_timeout_hours
+            token_expires_days = getattr(service_account, 'token_expires_days', DEFAULT_TOKEN_EXPIRES_DAYS)
+            token_expires_hours = service_account.token_expires_hours
+            login_password = getattr(service_account, 'login_password', None)
+            master_password = getattr(service_account, 'master_password', None)
         scopes = [s.value if hasattr(s, "value") else str(s) for s in (scopes or ["read"])]
         unknown = [s for s in scopes if s not in VALID_SCOPES]
         if unknown:
@@ -105,9 +130,17 @@ class ServiceAccountService:
             not isinstance(token_expires_hours, (int, float)) or token_expires_hours <= 0
         ):
             raise ServiceAccountError("token_expires_hours must be greater than zero")
-        owner = self.db.get(User, owner_id)
-        if owner is None:
-            raise ServiceAccountError(f"owner user {owner_id} does not exist")
+        
+        # If owner_id is None, use a default admin user
+        if owner_id is None:
+            owner = self.db.query(User).filter(User.isAdminApp.is_(True)).first()
+            if owner is None:
+                raise ServiceAccountError("no admin user available to own the service account")
+            owner_id = owner.id
+        else:
+            owner = self.db.get(User, owner_id)
+            if owner is None:
+                raise ServiceAccountError(f"owner user {owner_id} does not exist")
         if self.db.query(ServiceAccount).filter_by(service_name=service_name).first():
             raise ServiceAccountError(f"a service account named '{service_name}' already exists")
 
@@ -209,14 +242,13 @@ class ServiceAccountService:
         service_key = hashlib.sha256(
             b"svk|" + key_material + service_id.encode("utf-8")
         ).hexdigest()
-        ServiceVaultContextService(self.db).provision_context(
-            service_id,
-            master_password=master,
-            service_key=service_key,
-            lifetime_hours=context_lifetime_hours,
-            inactivity_timeout_hours=inactivity_timeout_hours,
-            commit=False,
-        )
+        # SEC-P4 (ADR-0010 §4): provisioning seals NO vault context. A sealed
+        # context is vault material; it is created lazily by the first read-
+        # scoped vault access (ServiceVaultService.get_vault_context ->
+        # get_valid_context -> provision), after the scope gate. A token
+        # without the read scope therefore gets 403 at the bearer dependency
+        # and leaves no vault material behind. The provisioning response
+        # reports the context version the lazily sealed context will carry.
         self.db.commit()
 
         self._audit_created(service_id, service_name, owner, scopes, bootstrap_source)
@@ -329,8 +361,63 @@ class ServiceAccountService:
     def get_service(self, service_id: str) -> Optional[ServiceAccount]:
         return self.db.query(ServiceAccount).filter_by(service_id=service_id).first()
 
+    def get_service_account(self, account_id: int) -> Optional[dict]:
+        """Adapter for router: look up by integer primary key, return dict."""
+        account = self.db.get(ServiceAccount, account_id)
+        if account is None:
+            return None
+        return {
+            "id": account.id,
+            "service_id": account.service_id,
+            "service_name": account.service_name,
+            "owner_id": account.owner_id,
+            "purpose": account.purpose,
+            "scopes": json.loads(account.scopes) if account.scopes else [],
+            "resource_restrictions": json.loads(account.resource_restrictions) if account.resource_restrictions else None,
+            "enabled": account.enabled,
+            "context_lifetime_hours": account.context_lifetime_hours,
+            "inactivity_timeout_hours": account.inactivity_timeout_hours,
+            "token_expires_hours": account.token_expires_hours,
+            "created_at": account.created_at,
+            "updated_at": account.updated_at,
+            "last_used_at": account.last_used_at,
+        }
+
     def list_services(self) -> list[ServiceAccount]:
         return self.db.query(ServiceAccount).all()
+
+    def list_service_accounts(self) -> list[dict]:
+        """Adapter for router: return list of dicts."""
+        accounts = self.db.query(ServiceAccount).all()
+        return [
+            {
+                "id": a.id,
+                "service_id": a.service_id,
+                "service_name": a.service_name,
+                "owner_id": a.owner_id,
+                "purpose": a.purpose,
+                "scopes": json.loads(a.scopes) if a.scopes else [],
+                "resource_restrictions": json.loads(a.resource_restrictions) if a.resource_restrictions else None,
+                "enabled": a.enabled,
+                "context_lifetime_hours": a.context_lifetime_hours,
+                "inactivity_timeout_hours": a.inactivity_timeout_hours,
+                "token_expires_hours": a.token_expires_hours,
+                "created_at": a.created_at,
+                "updated_at": a.updated_at,
+                "last_used_at": a.last_used_at,
+            }
+            for a in accounts
+        ]
+
+    def disable_service_account(self, account_id: int) -> bool:
+        """Adapter for router: disable by integer primary key."""
+        account = self.db.get(ServiceAccount, account_id)
+        if account is None:
+            return False
+        account.enabled = False
+        account.updated_at = _utc_now_naive()
+        self.db.commit()
+        return True
 
 
 __all__ = [

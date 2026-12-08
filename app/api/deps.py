@@ -126,15 +126,118 @@ def _resolve_api_token(db: Session, token_value: str, request: Request) -> dict:
     }
 
 
+def _audit_service_auth_failure(db: Session, reason: str) -> None:
+    """Record failed service-token authentication per ADR-0011 §7."""
+    try:
+        from app.models.audit import AuditEventType, AuditResult, AuditSeverity
+        from app.services.audit_service import AuditService
+
+        AuditService(db).log_event(
+            event_type=AuditEventType.AUTH_TOKEN_REVOKED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.DENIED,
+            actor_id=None,
+            resource_type="token",
+            resource_name="unknown",
+            service_id="unknown",
+            operation_action="authenticate",
+            error_message=f"service token auth failed: {reason}",
+        )
+    except Exception:
+        pass  # Audit must never break the request
+
+
+def _resolve_service_token(db: Session, token_value: str, request: Request) -> dict:
+    """Authenticate a service account token and return its service context.
+
+    Service tokens (ADR-0010 §2) are server-random 256-bit credentials,
+    stored bcrypt-hashed in service_auth_tokens. They are distinct from
+    human JWTs and API tokens: no master password, no MFA, no vault unlock
+    (ADR-0012 T-API-02). Unknown/revoked/expired tokens fail closed with 401;
+    scope denials with 403. The token is never interpreted as a JWT.
+    """
+    from app.services import (
+        ServiceIdentityDisabled,
+        ServiceTokenContext,
+        ServiceTokenExpiredError,
+        ServiceTokenInvalidError,
+        ServiceTokenRevokedError,
+        ServiceTokenScopeDeniedError,
+        ServiceTokenService,
+        ServiceVaultError,
+    )
+
+    try:
+        service_token_service = ServiceTokenService(db)
+        token_ctx: ServiceTokenContext = service_token_service.validate_service_token(
+            token_value,
+            required_scopes=None,  # Route-level scope deps enforce per-endpoint scope
+        )
+    except ServiceTokenInvalidError:
+        _audit_service_auth_failure(db, "invalid_token")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service token")
+    except ServiceTokenRevokedError:
+        _audit_service_auth_failure(db, "revoked_token")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token revoked")
+    except ServiceTokenExpiredError:
+        _audit_service_auth_failure(db, "expired_token")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token expired")
+    except ServiceTokenScopeDeniedError as exc:
+        _audit_service_auth_failure(db, "scope_denied")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except ServiceIdentityDisabled:
+        _audit_service_auth_failure(db, "identity_disabled")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Service identity disabled or revoked",
+        )
+    except ServiceVaultError as exc:
+        _audit_service_auth_failure(db, "vault_error")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Vault error: {exc}")
+
+    # Service accounts do not inherit admin privileges from creators (ADR-0010)
+    return {
+        "id": 0,  # No user row: this is a service principal
+        "username": f"service:{token_ctx.service_id}",
+        "master_pass": None,
+        "is_admin": False,
+        "is_admin_app": False,
+        "is_admin_acc": False,
+        "auth_method": "service_token",
+        "service_id": token_ctx.service_id,
+        "service_scopes": token_ctx.scopes,
+        "service_restrictions": token_ctx.resource_restrictions,
+    }
+
+
 def get_current_user(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> dict:
+    """Resolve the current principal from JWT, sysPass API token, or service token.
+
+    Priority: JWT -> sysPass API token -> service token (ADR-0018 §2).
+    A bearer that fails one resolver falls through to the next only when it
+    was *not recognized* (401); a recognized credential that is denied
+    (403) keeps its 403. Service tokens never carry a master password, MFA
+    or vault unlock (ADR-0010, ADR-0012 T-API-02).
+    """
     payload = decode_token(credentials.credentials)
     if not payload:
-        # Not a JWT — try it as a sysPass API token (Authorization: Bearer ***
-        return _resolve_api_token(db, credentials.credentials, request)
+        # Not a JWT — try it as a sysPass API token
+        try:
+            return _resolve_api_token(db, credentials.credentials, request)
+        except HTTPException as exc:
+            # A genuine API token whose action scope denies this route (403)
+            # must not be misattributed to the service-token path; only an
+            # unknown/invalid bearer (401) falls through to service-token
+            # resolution (ADR-0018 §2, ADR-0010 §2).
+            if exc.status_code != status.HTTP_401_UNAUTHORIZED:
+                raise
+            # Not a sysPass API token — try service token
+            return _resolve_service_token(db, credentials.credentials, request)
     user_id = payload.get("user_id")
     if not isinstance(user_id, int) or isinstance(user_id, bool):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
@@ -200,6 +303,51 @@ def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
             detail="Admin privileges required",
         )
     return current_user
+
+
+def require_service_token(
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    """Require a valid service token (not JWT or API token)."""
+    if current_user.get("auth_method") != "service_token":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Service token required",
+        )
+    return current_user
+
+
+def require_admin_or_service_owner(
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    """Require either an admin or a service principal.
+
+    Service principals may access their own resources; admins may access
+    any resource. This is used for endpoints like vault password retrieval
+    where a service principal needs to read its own vault password.
+    """
+    if current_user.get("is_admin_app"):
+        return current_user
+    if current_user.get("auth_method") == "service_token":
+        return current_user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Admin privileges or service token required",
+    )
+
+
+def require_service_scope(scope: str):
+    """Dependency that requires a service token with the given scope."""
+    def _dep(current_user: dict = Depends(require_service_token)) -> dict:
+        service_scopes = current_user.get("service_scopes", [])
+        if scope not in service_scopes:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Service token lacks required scope: {scope}",
+            )
+        return current_user
+    _dep.__name__ = f"require_service_scope_{scope}"
+    return _dep
 
 
 def _profile_permissions(db: Session, user_id: int) -> dict[str, bool]:
