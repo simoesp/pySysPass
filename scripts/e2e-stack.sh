@@ -27,7 +27,7 @@ case "${1:-}" in
     # and the schema is already in place when the app starts, so
     # bootstrap_database_on_startup() is a no-op and never trips the guard.
     docker run --rm --network "$NET" \
-      -e DATABASE_URL=mysql+pymysql://syspass:***@e2e-db:3306/syspass \
+      -e DATABASE_URL=mysql+pymysql://syspass:syspass@e2e-db:3306/syspass \
       -e SQLALCHEMY_SCHEMA_GUARD=false \
       "$BACKEND_IMAGE" python init_db.py
 
@@ -37,7 +37,7 @@ case "${1:-}" in
     # ADR-0013 administrator exception; each plaintext archive is audited via
     # EventLog (backup.exception.unencrypted). No keyring is provisioned in CI.
     docker run -d --name backend --network "$NET" --ip 172.31.91.20 \
-      -e DATABASE_URL=mysql+pymysql://syspass:***@e2e-db:3306/syspass -e DEBUG=false \
+      -e DATABASE_URL=mysql+pymysql://syspass:syspass@e2e-db:3306/syspass -e DEBUG=false \
       -e SECRET_KEY="$(openssl rand -hex 24)" -e ENCRYPTION_KEY="$(openssl rand -hex 24)" \
       -e SYSPASS_PASSWORD_SALT="$(openssl rand -hex 30)" -e TRUSTED_PROXY_HOSTS='["172.31.91.10"]' \
       -e AUTO_INIT_DB_ON_STARTUP=true -e WEB_CONCURRENCY="${WEB_CONCURRENCY:-1}" \
