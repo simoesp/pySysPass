@@ -11,7 +11,7 @@ NET=e2e-net
 case "${1:-}" in
   up)
     docker network create --subnet 172.31.91.0/24 "$NET" >/dev/null
-    docker run -d --rm --name e2e-db --network "$NET" -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=syspass \
+    docker run -d --rm --name e2e-db --network "$NET" -e MYSQL_ROOT_PASSWORD=root -e MYSQL_ROOT_HOST=% -e MYSQL_DATABASE=syspass \
       mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b >/dev/null
     # TCP, not the socket: MySQL's first-run init server accepts socket clients
     # only, then restarts; waiting on the socket races that restart.
