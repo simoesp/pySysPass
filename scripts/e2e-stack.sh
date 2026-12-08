@@ -13,14 +13,14 @@ case "${1:-}" in
     docker network create --subnet 172.31.91.0/24 "$NET" >/dev/null
     docker run -d --rm --name e2e-db --network "$NET" -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=syspass \
       -e MYSQL_USER=syspass -e MYSQL_PASSWORD=syspass \
-      mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b >/dev/null
+      mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b --skip-name-resolve >/dev/null
     # TCP, not the socket: MySQL's first-run init server accepts socket clients
     # only, then restarts; waiting on the socket races that restart.
     until docker exec e2e-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot -e "select 1" syspass >/dev/null 2>&1; do sleep 2; done
     # The MySQL image creates MYSQL_USER as user@localhost only. The bootstrap
     # and backend connect from container IPs, so grant syspass remote access.
     docker exec e2e-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot -e \
-      "CREATE USER IF NOT EXISTS 'syspass'@'%' IDENTIFIED BY 'syspass'; GRANT ALL ON syspass.* TO 'syspass'@'%'; FLUSH PRIVILEGES;" >/dev/null
+      "CREATE USER IF NOT EXISTS 'syspass'@'%' IDENTIFIED BY 'syspass'; GRANT ALL ON syspass.* TO 'syspass'@'%'; FLUSH PRIVILEGES;"
     # Bootstrap the disposable schema through the sanctioned path (init_db.py)
     # with schema mutation allowed, BEFORE the app starts. The backend keeps
     # SQLALCHEMY_SCHEMA_GUARD=true at startup: the guard blocks *runtime* DDL,
