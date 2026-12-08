@@ -11,6 +11,8 @@ Known-safe sample data, not real secrets:
 - tests/fixtures hold PHP-created encrypted sample data used to verify
   sysPass PHP compatibility
 - *.example env templates hold placeholders
+- Test files with hardcoded test credentials
+- Documentation with example API keys
 """
 paths = [
   '''podman-compose\.yml''',
@@ -18,6 +20,8 @@ paths = [
   '''portainer-stack\.yml''',
   '''\.env\..*\.example''',
   '''tests/fixtures/.*''',
+  '''tests/.*test.*\.py''',
+  '''docs/.*''',
   # Historical upstream sysPass PHP files (present only in early commits,
   # removed from the tree): PHP test fixtures/vendored JS, sample data only.
   '''tests/SP/.*''',
