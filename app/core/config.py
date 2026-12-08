@@ -31,6 +31,7 @@ def _load_origin_list(path_value: str | os.PathLike[str]) -> list[str]:
 class Settings(BaseSettings):
     model_config = ConfigDict(
         env_file=".env",
+        secrets_dir="/run/secrets",
         case_sensitive=False,
         extra="ignore",
     )
