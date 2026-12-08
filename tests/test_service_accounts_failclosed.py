@@ -15,7 +15,7 @@ from app.db.base import Base
 from app.main import app
 from app.models.account import User
 from app.models.service_account import AuthTokenMetadata, ServiceAccount
-from app.services import ServiceIdentityDisabled
+from app.services import ServiceIdentityDisabledError
 from app.services.service_token_service import (
     hash_service_token,
     verify_service_token,
@@ -98,19 +98,19 @@ def _declare_prev_secret_for_module():
 
 @pytest.fixture(scope="session", autouse=True)
 def _auth_service_import_is_clean():
-    """Guard the premise of the shim above: the disk decoder must not read the
-    C7-only ``SECRET_KEY_PREVIOUS`` setting, so no test module needs the patch.
+    """Guard the premise of the shim above: the disk decoder must read the
+    C7-only ``SECRET_KEY_PREVIOUS`` setting, so the fail-closed shim is not needed.
 
-    If a future merge re-introduces that read into this base, this fails loudly
-    instead of the shim silently masking a 500 path in unrelated tests.
+    C7 (8febec2) is now merged into the canonical base, so decode_token reads
+    SECRET_KEY_PREVIOUS directly. This fixture verifies that the C7 merge landed.
     """
     import inspect
 
     from app.services.auth_service import decode_token
 
-    assert "SECRET_KEY_PREVIOUS" not in inspect.getsource(decode_token), (
-        "decode_token reads SECRET_KEY_PREVIOUS again; the fail-closed shim must "
-        "be reinstated (see _declare_prev_secret_for_module) and the C7 merge tracked"
+    assert "SECRET_KEY_PREVIOUS" in inspect.getsource(decode_token), (
+        "decode_token does not read SECRET_KEY_PREVIOUS; the C7 merge (8febec2) "
+        "may not have landed correctly"
     )
 
 

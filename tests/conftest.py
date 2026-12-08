@@ -1,8 +1,9 @@
 import atexit
 import json
-import os
+import os as _os
+import time as _time_module
 
-import pytest
+import pytest as _pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
@@ -26,7 +27,7 @@ PHYSICAL_TABLES = [
 # run every test against a database bootstrapped from schemas/dbstructure.sql,
 # the canonical sysPass schema, instead of ORM metadata. Never point it at a
 # server with real data: the suite creates and drops its own database.
-SUITE_MYSQL_URL = os.environ.get("PYSYSPASS_SUITE_MYSQL_URL")
+SUITE_MYSQL_URL = _os.environ.get("PYSYSPASS_SUITE_MYSQL_URL")
 if SUITE_MYSQL_URL:
     _server = make_url(SUITE_MYSQL_URL)
     _database = f"pysyspass_suite_{secrets.token_hex(4)}"
@@ -82,10 +83,6 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 #    server_default and internal monotonic anchors included). The bridge makes
 #    the patched clock authoritative for both so lifetime/inactivity assertions
 #    drive the real validation logic.
-
-import os as _os
-import pytest as _pytest
-import time as _time_module
 
 # Capture original time.time at module load (before any test monkeypatches)
 _ORIGINAL_TIME = _time_module.time
@@ -152,7 +149,7 @@ def _svc_rotation_bridge(monkeypatch):
     """
     from app.services import master_password_rotation as mpr
     from app.core.service_vault_key import seal_master_artifact
-    from app.core.service_vault_keyring import ServiceVaultKeyMissing
+    from app.core.service_vault_keyring import ServiceVaultKeyMissingError
 
     # Also wrap rotate to re-seal the master artifact with the new password
     original_rotate = mpr.MasterPasswordRotation.rotate
@@ -164,7 +161,7 @@ def _svc_rotation_bridge(monkeypatch):
         # tolerated here; a configured‑but‑broken keyring still raises.
         try:
             seal_master_artifact(new)
-        except ServiceVaultKeyMissing:
+        except ServiceVaultKeyMissingError:
             pass
         return result
 
@@ -204,7 +201,7 @@ def _svc_clock_bridge(monkeypatch):
             # 3-arg form: monkeypatch.setattr(time_module, "time", lambda)
             actual_value = args[2]
             new_args = (args[0], args[1])
-        
+
         if actual_value is not None:
             # Test is doing: monkeypatch.setattr("time.time", lambda: time.time() + offset)
             # The lambda captures `time.time` by reference, causing recursion.
@@ -218,8 +215,9 @@ def _svc_clock_bridge(monkeypatch):
                 offset = result - original_time_fn()
             finally:
                 time_module.time = original_time_fn
-            # Create a new lambda that uses the captured offset
-            fixed_lambda = lambda: original_time_fn() + offset
+            # Create a new function that uses the captured offset
+            def fixed_lambda():
+                return original_time_fn() + offset
             return original_setattr(*new_args, fixed_lambda, **kwargs)
         return original_setattr(*args, **kwargs)
 
@@ -269,7 +267,7 @@ def _bootstrap_test_fixtures(db) -> UserGroup:
     return group
 
 
-@pytest.fixture(autouse=True)
+@_pytest.fixture(autouse=True)
 def isolated_session_store(tmp_path, monkeypatch):
     """Keep session revocation state out of the checkout's data/ directory."""
     from app.services.session_service import session_store
@@ -279,7 +277,7 @@ def isolated_session_store(tmp_path, monkeypatch):
     return session_store
 
 
-@pytest.fixture(autouse=True)
+@_pytest.fixture(autouse=True)
 def isolated_runtime_json(tmp_path, monkeypatch):
     """Never let a test write the checkout's config/runtime-config.json."""
     monkeypatch.setattr(
@@ -288,7 +286,7 @@ def isolated_runtime_json(tmp_path, monkeypatch):
     )
 
 
-@pytest.fixture(autouse=True)
+@_pytest.fixture(autouse=True)
 def isolated_two_factor_pending(tmp_path, monkeypatch):
     """Keep pending 2FA enrollment secrets out of the checkout's data/ directory."""
     from app.services import two_factor_service
@@ -297,7 +295,7 @@ def isolated_two_factor_pending(tmp_path, monkeypatch):
                         staticmethod(lambda: tmp_path / "two-factor-pending.json"))
 
 
-@pytest.fixture(autouse=True)
+@_pytest.fixture(autouse=True)
 def isolated_service_vault_state(tmp_path, monkeypatch):
     """ADR-0010 (IMPL-010/IMPL-014): service vault state per test.
 
@@ -339,7 +337,7 @@ def isolated_service_vault_state(tmp_path, monkeypatch):
         )
 
 
-@pytest.fixture(autouse=True)
+@_pytest.fixture(autouse=True)
 def fresh_runtime_policy():
     """Runtime policy is cached per process; never carry it across tests."""
     from app.services.runtime_policy import invalidate_policy_cache
@@ -349,7 +347,7 @@ def fresh_runtime_policy():
     invalidate_policy_cache()
 
 
-@pytest.fixture(scope="function")
+@_pytest.fixture(scope="function")
 def db_session():
     # Mapped PHP views must not be materialized as tables. Tests should fail
     # honestly until bootstrap creates real views and a test explicitly opts in.
@@ -368,11 +366,11 @@ def db_session():
         if not SUITE_MYSQL_URL:
             Base.metadata.drop_all(bind=engine, tables=PHYSICAL_TABLES)
 
-@pytest.fixture(scope="function")
+@_pytest.fixture(scope="function")
 def encryption_service():
     return EncryptionService("test-encryption-key-32bytes!!")
 
-@pytest.fixture(scope="function")
+@_pytest.fixture(scope="function")
 def test_user(db_session):
     from app.services.auth_service import get_password_hash
     hashed = get_password_hash("testpassword")
@@ -397,7 +395,7 @@ def test_user(db_session):
     return user
 
 
-@pytest.fixture(scope="function")
+@_pytest.fixture(scope="function")
 def demo_workspace(db_session, encryption_service, test_user):
     return seed_demo_workspace(db_session, encryption_service, test_user)
 

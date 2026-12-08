@@ -22,9 +22,9 @@ from app.services.service_vault_context_service import (
     ServiceAccountError,
     ServiceVaultContextService,
     ServiceVaultError,
-    ServiceVaultContextExpired,
-    ServiceVaultContextRevoked,
-    ServiceIdentityDisabled,
+    ServiceVaultContextExpiredError,
+    ServiceVaultContextRevokedError,
+    ServiceIdentityDisabledError,
     new_service_id,
     _utc_now_naive,
 )
@@ -139,7 +139,7 @@ class ServiceTokenService:
         # Check service account exists and is enabled
         account = self.db.query(ServiceAccount).filter_by(service_id=token_meta.service_id).first()
         if account is None or not account.enabled:
-            raise ServiceIdentityDisabled("Service identity is disabled or does not exist")
+            raise ServiceIdentityDisabledError("Service identity is disabled or does not exist")
 
         # Check scope requirements
         if required_scopes:
@@ -358,9 +358,9 @@ __all__ = [
     "ServiceTokenExpiredError",
     "ServiceTokenScopeDeniedError",
     "ServiceVaultError",
-    "ServiceVaultContextExpired",
-    "ServiceVaultContextRevoked",
-    "ServiceIdentityDisabled",
+    "ServiceVaultContextExpiredError",
+    "ServiceVaultContextRevokedError",
+    "ServiceIdentityDisabledError",
     "ServiceAccountError",
     "hash_service_token",
     "verify_service_token",

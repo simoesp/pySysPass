@@ -158,7 +158,7 @@ def _resolve_service_token(db: Session, token_value: str, request: Request) -> d
     scope denials with 403. The token is never interpreted as a JWT.
     """
     from app.services import (
-        ServiceIdentityDisabled,
+        ServiceIdentityDisabledError,
         ServiceTokenContext,
         ServiceTokenExpiredError,
         ServiceTokenInvalidError,
@@ -182,7 +182,7 @@ def _resolve_service_token(db: Session, token_value: str, request: Request) -> d
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token expired")
     except ServiceTokenScopeDeniedError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
-    except ServiceIdentityDisabled:
+    except ServiceIdentityDisabledError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Service identity disabled or revoked",

@@ -25,15 +25,15 @@ from sqlalchemy.orm import Session
 from app.services import (
     ServiceAccountError,
     ServiceAccountService,
-    ServiceIdentityDisabled,
+    ServiceIdentityDisabledError,
     ServiceTokenError,
     ServiceTokenInvalidError,
     ServiceTokenRevokedError,
     ServiceTokenExpiredError,
     ServiceTokenScopeDeniedError,
     ServiceVaultError,
-    ServiceVaultContextExpired,
-    ServiceVaultContextRevoked,
+    ServiceVaultContextExpiredError,
+    ServiceVaultContextRevokedError,
     ServiceVaultKeyError,
     ServiceVaultDecryptError,
     ServiceTokenService,
@@ -213,13 +213,13 @@ def authenticate_service_token(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token expired")
     except ServiceTokenScopeDeniedError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
-    except ServiceVaultContextExpired:
+    except ServiceVaultContextExpiredError:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vault context expired")
-    except ServiceVaultContextRevoked:
+    except ServiceVaultContextRevokedError:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vault context revoked")
     except ServiceVaultKeyError:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Vault key unavailable")
-    except ServiceIdentityDisabled:
+    except ServiceIdentityDisabledError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Service identity disabled or revoked",
