@@ -38,7 +38,7 @@ from app.core.service_vault_keyring import ServiceVaultKeyMissingError
 import bcrypt
 import json
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +182,14 @@ class ServiceTokenService:
         plain_token = secrets.token_hex(32)  # 64-char hex secret
         expires_hours = account.token_expires_hours or DEFAULT_TOKEN_EXPIRES_DAYS * 24
 
+        # P-5 fix: UNIQUE(service_id) constraint means we can only have one
+        # token per service. Delete the existing token (if any) before creating
+        # a new one. This allows rotation over HTTP per ADR-0010 §11/§17.
+        existing = self.db.query(AuthTokenMetadata).filter_by(service_id=service_id).first()
+        if existing:
+            self.db.delete(existing)
+            self.db.flush()
+
         token_meta = AuthTokenMetadata(
             service_id=service_id,
             token_hash=hash_service_token(plain_token),
@@ -196,7 +204,8 @@ class ServiceTokenService:
         self.db.add(token_meta)
         self.db.commit()
 
-        self._audit_token_issued(service_id, owner_id, scopes)
+        # SEC-A3: audit token issuance with token prefix and expiry (never full token)
+        self._audit_token_issued(service_id, owner_id, scopes, plain_token, token_meta.expires_at)
 
         return plain_token, ServiceTokenMetadata(
             service_id=service_id,
@@ -270,11 +279,25 @@ class ServiceTokenService:
             "inactivity_timeout_hours": payload["inactivity_timeout_hours"],
         }
 
-    def _audit_token_issued(self, service_id: str, owner_id: int, scopes: list[str]) -> None:
-        """Record token issuance per ADR-0011 (audit must never break the request)."""
+    def _audit_token_issued(
+        self,
+        service_id: str,
+        owner_id: int,
+        scopes: list[str],
+        plain_token: str,
+        expires_at: Optional[datetime],
+    ) -> None:
+        """Record token issuance per ADR-0011 (audit must never break the request).
+
+        SEC-A3: includes service_id for proper attribution, token prefix (first 8 chars)
+        for identification without exposing the full secret, and expiry for lifecycle tracking.
+        """
         try:
-            from app.models.audit import AuditEventType, AuditResult, AuditSeverity
+            from app.models.audit import AuditEventType, AuditResult, AuditSeverity, AuditOperationAction
             from app.services.audit_service import AuditService
+
+            # Token prefix: first 8 chars of the 64-char hex token (never the full value)
+            token_prefix = plain_token[:8] if plain_token else None
 
             AuditService(self.db).log_event(
                 event_type=AuditEventType.AUTH_SERVICE_TOKEN_ISSUED,
@@ -282,10 +305,15 @@ class ServiceTokenService:
                 actor_type="user",
                 result=AuditResult.SUCCESS,
                 actor_id=owner_id,
-                resource_type="service",
+                resource_type="token",
                 resource_name=service_id,
-                operation_action="service_token.issue",
+                operation_action=AuditOperationAction.WRITE,
                 operation_scope=scopes,
+                service_id=service_id,
+                metadata={
+                    "token_prefix": token_prefix,
+                    "expires_at": expires_at.isoformat() if expires_at else None,
+                },
             )
         except Exception:
             logger.exception("audit event write failed for service token issuance")
