@@ -11,7 +11,8 @@ NET=e2e-net
 case "${1:-}" in
   up)
     docker network create --subnet 172.31.91.0/24 "$NET" >/dev/null
-    docker run -d --rm --name e2e-db --network "$NET" -e MYSQL_ROOT_PASSWORD=root -e MYSQL_ROOT_HOST=% -e MYSQL_DATABASE=syspass \
+    docker run -d --rm --name e2e-db --network "$NET" -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=syspass \
+      -e MYSQL_USER=syspass -e MYSQL_PASSWORD=syspass \
       mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b >/dev/null
     # TCP, not the socket: MySQL's first-run init server accepts socket clients
     # only, then restarts; waiting on the socket races that restart.
@@ -22,7 +23,7 @@ case "${1:-}" in
     # and the schema is already in place when the app starts, so
     # bootstrap_database_on_startup() is a no-op and never trips the guard.
     docker run --rm --network "$NET" \
-      -e DATABASE_URL=mysql+pymysql://root:root@e2e-db:3306/syspass \
+      -e DATABASE_URL=mysql+pymysql://syspass:***@e2e-db:3306/syspass \
       -e SQLALCHEMY_SCHEMA_GUARD=false \
       "$BACKEND_IMAGE" python init_db.py
 
@@ -32,7 +33,7 @@ case "${1:-}" in
     # ADR-0013 administrator exception; each plaintext archive is audited via
     # EventLog (backup.exception.unencrypted). No keyring is provisioned in CI.
     docker run -d --name backend --network "$NET" --ip 172.31.91.20 \
-      -e DATABASE_URL=mysql+pymysql://root:***@e2e-db:3306/syspass -e DEBUG=false \
+      -e DATABASE_URL=mysql+pymysql://syspass:***@e2e-db:3306/syspass -e DEBUG=false \
       -e SECRET_KEY="$(openssl rand -hex 24)" -e ENCRYPTION_KEY="$(openssl rand -hex 24)" \
       -e SYSPASS_PASSWORD_SALT="$(openssl rand -hex 30)" -e TRUSTED_PROXY_HOSTS='["172.31.91.10"]' \
       -e AUTO_INIT_DB_ON_STARTUP=true -e WEB_CONCURRENCY="${WEB_CONCURRENCY:-1}" \
