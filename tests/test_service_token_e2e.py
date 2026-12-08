@@ -145,18 +145,17 @@ def vault_admin(db_session, tmp_path, monkeypatch):
 
 @pytest.fixture()
 def fingerprint_store(tmp_path, monkeypatch):
-    """Per-test home for the master-key provider's login fingerprints.
+    """Per-test home for the master-key provider's artifact.
 
-    Production logins seal a fingerprint so background provisioning can resolve
-    the master (ADR-0010 §3); under tests the seal key is ephemeral and
-    process-local, so the provider is re-primed via its own ``note_login``
-    entry point instead of replaying through disk.
+    P0-2 (GOV-002B audit): login-derived master resolution is removed.
+    Only an explicit Provisioning Grant may supply master material. For
+    testing, we write the master to the artifact path directly.
     """
     monkeypatch.setattr(
-        "app.core.service_vault_key._active_fingerprints_path",
-        lambda: tmp_path / "service_vault_fingerprints.json",
+        "app.core.service_vault_key._fingerprint_dir",
+        lambda: tmp_path,
     )
-    return tmp_path / "service_vault_fingerprints.json"
+    return tmp_path
 
 
 @pytest.fixture()
@@ -171,13 +170,15 @@ def admin_token(http_client, vault_admin, db_session, fingerprint_store):
     token = response.json()["access_token"]
     assert token, "login returned no access token"
 
-    # Re-prime the deployment master-key provider exactly as a real login does
-    # (app/api/v1/auth.py calls master_key_provider.note_login); provisioning
-    # a sealed context resolves the shared master through it and fails closed
-    # when it is absent.
+    # P0-2: write the master to the artifact path directly (no login fingerprint).
+    from app.core.service_vault_key import _seal, _artifact_path
+
+    artifact_path = _artifact_path()
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    artifact_path.write_bytes(_seal(TEST_MASTER_PASSWORD))
+
     from app.core.service_vault_key import master_key_provider
 
-    master_key_provider.note_login(db_session, vault_admin, "svcadmin-login")
     assert master_key_provider.resolve(db_session, user=vault_admin) == TEST_MASTER_PASSWORD
     return token
 

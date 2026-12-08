@@ -13,7 +13,7 @@ from app.api.v1 import (
     files, public_links, notifications, user_groups, user_profiles, security,
     config_settings, custom_fields, account_sharing, import_export, auth_tokens,
     security_logs, password_reset, ldap, item_presets, backup, plugins, audit,
-    service_accounts,
+    service_accounts, service_vault_grants,
 )
 from app.services.readiness_service import run_readiness_checks
 from app.services.runtime_policy import get_policy
@@ -282,6 +282,7 @@ app.include_router(item_presets.router, prefix="/api/v1", tags=["Item Presets"])
 app.include_router(backup.router, prefix="/api/v1", tags=["Backup"])
 app.include_router(plugins.router, prefix="/api/v1", tags=["Plugins"])
 app.include_router(service_accounts.router, prefix="/api/v1", tags=["Service Accounts"])
+app.include_router(service_vault_grants.router, prefix="/api/v1", tags=["Service Vault Grants"])
 
 @app.exception_handler(SchemaMutationError)
 async def schema_mutation_exception_handler(request: Request, exc: SchemaMutationError):

@@ -194,12 +194,15 @@ class MasterKeyProvider:
             return doc
 
     def resolve(self, db, user=None) -> Optional[str]:
-        """Return the current master password or None (callers fail closed)."""
+        """Return the current master password or None (callers fail closed).
+
+        P0-2 (GOV-002B audit): login-derived master resolution is removed.
+        Only an explicit Provisioning Grant may supply master material for
+        service provisioning. The artifact path remains for backward
+        compatibility with pre-GOV-002B deployments.
+        """
         master = self._from_artifact()
         if master and _matches_master_hash(db, master):
-            return master
-        master = self._from_latest_login(db)
-        if master:
             return master
         if user is not None and _debug_mode():
             candidate = try_password_derived_master(db, user)
@@ -208,19 +211,16 @@ class MasterKeyProvider:
         return None
 
     def resolve_deployment_master(self, db) -> Optional[str]:
-        """Deployment-grade master resolution: unlock artifact or a live login
-        fingerprint only.
+        """Deployment-grade master resolution: unlock artifact only.
 
-        Unlike ``resolve`` this never takes the DEBUG per-user-copy fallback.
-        Callers that must fail closed without a fresh provisioning grant —
-        e.g. re-provisioning a service vault context after a master-password
-        rotation — use this: with no artifact and no live fingerprint it
-        returns None (ADR-0010 §5, GOV-002 §18.4).
+        P0-2 (GOV-002B audit): login-derived master resolution is removed.
+        Only an explicit Provisioning Grant may supply master material for
+        service provisioning. With no artifact this returns None (fail closed).
         """
         master = self._from_artifact()
         if master and _matches_master_hash(db, master):
             return master
-        return self._from_latest_login(db)
+        return None
 
     def _from_artifact(self) -> Optional[str]:
         path = _artifact_path()
