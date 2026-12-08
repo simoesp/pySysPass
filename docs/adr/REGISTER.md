@@ -26,6 +26,7 @@ This register tracks all Architectural Decision Records for pySysPass.
 | ADR-0018 | API Versioning and Integration Compatibility | **Active** | ⚠️ Partially Implemented | ✅ Discovery Verified | T-API-01 to T-API-04 |
 | ADR-0019 | Testing and CI/CD Governance | **Active** | ✅ Implemented (CI) | ✅ Discovery Verified | T-TEST-01, T-TEST-02 |
 | ADR-0020 | Documentation Governance | **Active** | ⚠️ Partially Implemented | ✅ Discovery Verified | — |
+| ADR-0021 | Service Vault Provisioning Grants (GOV-002B) | **Accepted** | ✅ Implemented | ✅ Verified | T-SPA-02, T-IDI-04 |
 
 ## Detailed ADR Status
 

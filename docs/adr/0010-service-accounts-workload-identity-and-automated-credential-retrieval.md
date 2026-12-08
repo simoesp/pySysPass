@@ -336,9 +336,10 @@ ALTER TABLE Config ADD COLUMN service_vault_key_encrypted BOOLEAN DEFAULT FALSE;
    - Stores in AuthTokenMetadata
 
 3. Server creates ServiceVaultContext:
-   - Encrypts master password with SERVICE_VAULT_KEY
-   - Encrypts service key with SERVICE_VAULT_KEY
-   - Stores in ServiceVaultContext
+   - Creation plus an explicit Provisioning Grant (GOV-002B)
+   - The grant envelope seals the master password under the per-service DEK
+   - The DEK is wrapped by the root key (SERVICE_VAULT_KEY or keyring)
+   - Context is derived from the grant on demand
 
 4. Server sends response:
    {

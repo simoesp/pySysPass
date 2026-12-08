@@ -150,7 +150,8 @@ class MasterPasswordRotation:
             self._decrypt(row.data, row.key, current, f"CustomFieldData {row.id}", plan, include_legacy)
         return plan
 
-    def rotate(self, current: str, new: str, include_legacy: bool = False, now: Optional[int] = None) -> RotationPlan:
+    def rotate(self, current: str, new: str, include_legacy: bool = False,
+              now: Optional[int] = None, owner_id: Optional[int] = None) -> RotationPlan:
         """Re-encrypt everything and switch the master hash in one transaction."""
         current_hash = self.check_preconditions(current, new)
         plan = self.plan(current, include_legacy)
@@ -197,6 +198,16 @@ class MasterPasswordRotation:
 
             ServiceVaultContextService(self.db).rotate_master_password(
                 old_master=current, new_master=new
+            )
+            # GOV-002B DECISION 5a: re-seal every active grant under the new
+            # master version, in the same transaction (addendum R1-R6).
+            # Fail-closed: any re-seal failure aborts the whole rotation.
+            from app.services.service_vault_grant_service import ServiceVaultGrantService
+
+            ServiceVaultGrantService(self.db).reseal_active_grants(
+                new_master_pass=new,
+                rotation_id=f"rot-{int(time.time())}",
+                resealed_by=owner_id,
             )
             self.db.commit()
         except Exception:

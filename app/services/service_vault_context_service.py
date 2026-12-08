@@ -347,10 +347,28 @@ class ServiceVaultContextService:
         from app.models.account import User
 
         owner = self.db.get(User, account.owner_id) if account.owner_id else None
-        # Deployment-grade resolution only: re-provisioning (e.g. after a
-        # master-password rotation) requires the unlock artifact or a live
-        # login fingerprint. With neither, it fails closed (ADR-0010 §5).
-        master = master_key_provider.resolve_deployment_master(self.db)
+        # GOV-002B: derive from an active grant if one exists (M3 hybrid).
+        # Master-bearing grants supply the master; account-keys grants supply
+        # scoped per-account keys (no global master exposure).
+        from app.services.service_vault_grant_service import ServiceVaultGrantService
+
+        grant_service = ServiceVaultGrantService(self.db)
+        active_grants = grant_service.get_active_grants(service_id)
+        master = None
+        if active_grants:
+            # Use the first active grant (grants are ordered by created_at desc).
+            grant = active_grants[0]
+            if grant.grant_kind == "master":
+                # Master-bearing grant: derive the master from the envelope.
+                master = grant_service.derive_master_from_grant(grant)
+            # For account-keys grants, the master is not needed for the context
+            # itself; the account keys are used per-request. We still need a
+            # master to seal the context, so fall through to deployment resolution.
+        if master is None:
+            # Deployment-grade resolution only: re-provisioning (e.g. after a
+            # master-password rotation) requires the unlock artifact or a live
+            # login fingerprint. With neither, it fails closed (ADR-0010 §5).
+            master = master_key_provider.resolve_deployment_master(self.db)
         if master is None:
             raise ServiceVaultError(
                 "cannot resolve the current master password to provision a "

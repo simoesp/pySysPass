@@ -413,7 +413,7 @@ class ServiceVaultGrantService:
         *,
         new_master_pass: str,
         rotation_id: str,
-        resealed_by: int,
+        resealed_by: Optional[int] = None,
     ) -> dict:
         """Re-seal every active grant under the new master version.
 
