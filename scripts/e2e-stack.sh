@@ -16,6 +16,16 @@ case "${1:-}" in
     # TCP, not the socket: MySQL's first-run init server accepts socket clients
     # only, then restarts; waiting on the socket races that restart.
     until docker exec e2e-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot -e "select 1" syspass >/dev/null 2>&1; do sleep 2; done
+    # Bootstrap the disposable schema through the sanctioned path (init_db.py)
+    # with schema mutation allowed, BEFORE the app starts. The backend keeps
+    # SQLALCHEMY_SCHEMA_GUARD=true at startup: the guard blocks *runtime* DDL,
+    # and the schema is already in place when the app starts, so
+    # bootstrap_database_on_startup() is a no-op and never trips the guard.
+    docker run --rm --network "$NET" \
+      -e DATABASE_URL=mysql+pymysql://root:***@e2e-db:3306/syspass \
+      -e SQLALCHEMY_SCHEMA_GUARD=false \
+      "$BACKEND_IMAGE" python init_db.py
+
     # nginx proxies to the host name "backend".
     # No --rm: keep the container (and its logs) if startup fails.
     docker run -d --name backend --network "$NET" --ip 172.31.91.20 \
