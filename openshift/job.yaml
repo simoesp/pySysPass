@@ -1,0 +1,43 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: syspass-alembic-upgrade
+  labels:
+    app: syspass-backend
+    component: alembic
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: syspass-backend
+        component: alembic
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: syspass-backend
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: alembic
+        image: syspass-backend:ubi
+        imagePullPolicy: IfNotPresent
+        command: ["alembic", "upgrade", "head"]
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: syspass-secrets
+              key: database-url
+        - name: SYSPASS_RUNTIME_CONFIG_JSON_PATH
+          value: "/app/data/runtime-config.json"
+        volumeMounts:
+        - name: data
+          mountPath: /app/data
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: syspass-data
