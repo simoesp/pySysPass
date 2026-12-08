@@ -28,11 +28,15 @@ case "${1:-}" in
 
     # nginx proxies to the host name "backend".
     # No --rm: keep the container (and its logs) if startup fails.
+    # Disposable stack: backups are published unencrypted under the explicit
+    # ADR-0013 administrator exception; each plaintext archive is audited via
+    # EventLog (backup.exception.unencrypted). No keyring is provisioned in CI.
     docker run -d --name backend --network "$NET" --ip 172.31.91.20 \
-      -e DATABASE_URL=mysql+pymysql://root:root@e2e-db:3306/syspass -e DEBUG=false \
+      -e DATABASE_URL=mysql+pymysql://root:***@e2e-db:3306/syspass -e DEBUG=false \
       -e SECRET_KEY="$(openssl rand -hex 24)" -e ENCRYPTION_KEY="$(openssl rand -hex 24)" \
       -e SYSPASS_PASSWORD_SALT="$(openssl rand -hex 30)" -e TRUSTED_PROXY_HOSTS='["172.31.91.10"]' \
-      -e AUTO_INIT_DB_ON_STARTUP=true -e WEB_CONCURRENCY="${WEB_CONCURRENCY:-1}" "$BACKEND_IMAGE" >/dev/null
+      -e AUTO_INIT_DB_ON_STARTUP=true -e WEB_CONCURRENCY="${WEB_CONCURRENCY:-1}" \
+      -e BACKUP_ALLOW_UNENCRYPTED=true "$BACKEND_IMAGE" >/dev/null
     docker run -d --rm --name e2e-frontend --network "$NET" --ip 172.31.91.10 -p "127.0.0.1:${PORT}:8080" \
       "$FRONTEND_IMAGE" >/dev/null
     for _ in $(seq 1 90); do
