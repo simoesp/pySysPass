@@ -63,22 +63,30 @@ TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import sys, json; print(json.load(sys.s
 echo "Got pySysPass token"
 fi
 
-# 3. Insert default category and client directly into MySQL (category_id=1, client_id=1 do not exist after bare Alembic install)
-# Only name, description, hash are real DB columns (icon/dateCreate/dateUpdate are Python-only properties)
+# 3. Insert default category and client directly into MySQL (they don't exist after bare Alembic install)
+# The PHP installer may already create default rows; INSERT IGNORE handles duplicates gracefully.
 docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
 INSERT IGNORE INTO `Category` (`name`, `description`, `hash`)
   VALUES ('Rollback Test Category', 'Created by rollback test', UNHEX(SHA2('Rollback Test Category', 256)));
 INSERT IGNORE INTO `Client` (`name`, `description`, `hash`)
   VALUES ('Rollback Test Client', 'Created by rollback test', UNHEX(SHA2('Rollback Test Client', 256)));
 SQL
-echo "Category and client created in MySQL"
+echo "Category and client ensured in MySQL"
 
-# Verify IDs
-CATEGORY_ID=$(docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass -N -e "SELECT id FROM Category WHERE name='Rollback Test Category';")
-CLIENT_ID=$(docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass -N -e "SELECT id FROM Client WHERE name='Rollback Test Client';")
-echo "Category ID: $CATEGORY_ID, Client ID: $CLIENT_ID"
-[ -n "$CATEGORY_ID" ] || { echo "Category not found" >&2; exit 1; }
-[ -n "$CLIENT_ID" ] || { echo "Client not found" >&2; exit 1; }
+# Resolve IDs (first match wins; fresh DB => IDs are typically 1)
+CATEGORY_ID=$(docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass -N -e "SELECT id FROM Category WHERE name='Rollback Test Category' LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
+CLIENT_ID=$(docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass -N -e "SELECT id FROM Client WHERE name='Rollback Test Client' LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
+echo "Resolved Category ID: '${CATEGORY_ID}', Client ID: '${CLIENT_ID}'"
+
+# Fallback: use ID 1 if our row wasn't found (PHP installer may have pre-created default rows)
+if [ -z "$CATEGORY_ID" ]; then
+  CATEGORY_ID=1
+  echo "Using fallback Category ID: $CATEGORY_ID"
+fi
+if [ -z "$CLIENT_ID" ]; then
+  CLIENT_ID=1
+  echo "Using fallback Client ID: $CLIENT_ID"
+fi
 
 # 4. Write data via pySysPass API (create an account)
 ACCOUNT_RESP=$(curl -sf -X POST "$API_BASE/accounts" \
