@@ -14,9 +14,31 @@ for _ in $(seq 1 30); do
 done
 echo "pySysPass API ready"
 
+# Check if pySysPass is already installed (PHP installer may have created users)
+INSTALL_STATUS=$(curl -sf "$API_BASE/auth/install/status")
+echo "Install status: $INSTALL_STATUS"
+ALREADY_INSTALLED=$(echo "$INSTALL_STATUS" | python3 -c "import sys, json; print(json.load(sys.stdin).get('installed', False))")
+
+TOKEN=""
+if [ "$ALREADY_INSTALLED" = "True" ]; then
+  echo "pySysPass already installed (by PHP installer), attempting login with PHP credentials..."
+  # PHP installer created: phpadmin / PhpAdmin-Pass-2026 / Php-Master-Pass-2026
+  LOGIN_RESP=$(curl -sf -X POST "$API_BASE/auth/login" \
+    -H "Content-Type: application/x-www-form-urlencoded" \
+    -d "username=phpadmin&password=PhpAdmin-Pass-2026&mpass=Php-Master-Pass-2026")
+  echo "Login response: $LOGIN_RESP"
+  TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import sys, json; print(json.load(sys.stdin).get('access_token', ''))")
+  if [ -z "$TOKEN" ]; then
+    echo "Login with PHP credentials failed, trying install..." >&2
+    ALREADY_INSTALLED="False"
+  else
+    echo "Got pySysPass token via PHP credentials"
+  fi
+fi
+
+if [ "$ALREADY_INSTALLED" = "False" ]; then
 # 1. Bootstrap pySysPass via API (install)
-# Use the same master password that PHP installer set
-INSTALL_RESP=$(curl -sf -X POST "http://127.0.0.1:18401/api/v1/auth/install" \
+INSTALL_RESP=$(curl -sf -X POST "$API_BASE/auth/install" \
   -H "Content-Type: application/json" \
   -d '{
     "username": "pyadmin",
@@ -29,16 +51,17 @@ echo "Install response: $INSTALL_RESP"
 echo "$INSTALL_RESP" | grep -q '"user_id"' || { echo "pySysPass install failed" >&2; exit 1; }
 
 # 2. Login via pySysPass API
-LOGIN_RESP=$(curl -sf -X POST "http://127.0.0.1:18401/api/v1/auth/login" \
+LOGIN_RESP=$(curl -sf -X POST "$API_BASE/auth/login" \
   -H "Content-Type: application/x-www-form-urlencoded" \
   -d "username=pyadmin&password=PyAdmin-Pass-2026&mpass=Py-Master-Pass-2026")
 echo "Login response: $LOGIN_RESP"
 TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
 [ -n "$TOKEN" ] || { echo "pySysPass login failed" >&2; exit 1; }
 echo "Got pySysPass token"
+fi
 
 # 3. Write data via pySysPass API (create an account)
-ACCOUNT_RESP=$(curl -sf -X POST "http://127.0.0.1:18401/api/v1/accounts" \
+ACCOUNT_RESP=$(curl -sf -X POST "$API_BASE/accounts" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
   -d '{
