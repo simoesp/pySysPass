@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     SQLALCHEMY_READ_ONLY: Any = None
     SECRET_KEY: str = _generated_secret()
     ENCRYPTION_KEY: str = _generated_secret()
+    SECRET_KEY_PREVIOUS: str = ""
     SYSPASS_PASSWORD_SALT: str = ""
     SYSPASS_RUNTIME_CONFIG_JSON_PATH: str = str(BASE_DIR / "config" / "runtime-config.json")
     SYSPASS_CONFIG_XML_PATH: str = ""
@@ -139,6 +140,13 @@ def validate_production_settings(config: Settings) -> None:
             errors.append(f"{name} must be explicitly configured with at least 32 bytes")
         elif value.lower().startswith(("change-this-", "replace-with-", "test-")):
             errors.append(f"{name} must not use a sample value")
+    # SECRET_KEY_PREVIOUS: optional, but when set must be >=32 bytes (empty string = unset)
+    prev_value = config.SECRET_KEY_PREVIOUS
+    if prev_value and prev_value.strip():
+        if len(prev_value.strip().encode()) < 32:
+            errors.append("SECRET_KEY_PREVIOUS must be at least 32 bytes when set")
+        elif prev_value.lower().startswith(("change-this-", "replace-with-", "test-")):
+            errors.append("SECRET_KEY_PREVIOUS must not use a sample value")
     if "*" in config.TRUSTED_PROXY_HOSTS:
         errors.append("TRUSTED_PROXY_HOSTS must identify specific proxy addresses or networks")
     # Effective-salt compatibility (IMPL-036 / ADR-0017 V-02)

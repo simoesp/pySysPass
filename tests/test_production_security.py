@@ -78,6 +78,48 @@ def test_explicit_debug_mode_allows_ephemeral_development_keys(production_enviro
     validate_production_settings(Settings(_env_file=None, DEBUG=True))
 
 
+def test_production_rejects_short_secret_key_previous(production_environment):
+    """SECRET_KEY_PREVIOUS < 32 bytes is rejected in production."""
+    config = Settings(
+        _env_file=None, DEBUG=False, DATABASE_URL="sqlite://",
+        SECRET_KEY="a" * 64, ENCRYPTION_KEY="b" * 64,
+        SECRET_KEY_PREVIOUS="***",
+    )
+    with pytest.raises(RuntimeError, match="SECRET_KEY_PREVIOUS must be at least 32 bytes"):
+        validate_production_settings(config)
+
+
+def test_production_accepts_empty_secret_key_previous(production_environment):
+    """Empty string SECRET_KEY_PREVIOUS is treated as unset (no error)."""
+    config = Settings(
+        _env_file=None, DEBUG=False, DATABASE_URL="sqlite://",
+        SECRET_KEY="a" * 64, ENCRYPTION_KEY="b" * 64,
+        SECRET_KEY_PREVIOUS="",
+    )
+    validate_production_settings(config)
+
+
+def test_production_accepts_strong_secret_key_previous(production_environment):
+    """SECRET_KEY_PREVIOUS >= 32 bytes passes validation."""
+    config = Settings(
+        _env_file=None, DEBUG=False, DATABASE_URL="sqlite://",
+        SECRET_KEY="a" * 64, ENCRYPTION_KEY="b" * 64,
+        SECRET_KEY_PREVIOUS="c" * 64,
+    )
+    validate_production_settings(config)
+
+
+def test_production_rejects_sample_secret_key_previous(production_environment):
+    """SECRET_KEY_PREVIOUS with sample prefix is rejected."""
+    config = Settings(
+        _env_file=None, DEBUG=False, DATABASE_URL="sqlite://",
+        SECRET_KEY="a" * 64, ENCRYPTION_KEY="b" * 64,
+        SECRET_KEY_PREVIOUS="change-this-to-a-real-previous-key-value",
+    )
+    with pytest.raises(RuntimeError, match="SECRET_KEY_PREVIOUS must not use a sample value"):
+        validate_production_settings(config)
+
+
 def test_application_startup_rejects_unsafe_production_config(monkeypatch):
     monkeypatch.setattr(settings, "DEBUG", False)
     monkeypatch.setattr(settings, "SECRET_KEY", "short")
