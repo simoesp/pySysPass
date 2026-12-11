@@ -64,11 +64,12 @@ echo "Got pySysPass token"
 fi
 
 # 3. Insert default category and client directly into MySQL (category_id=1, client_id=1 do not exist after bare Alembic install)
+# Only name, description, hash are real DB columns (icon/dateCreate/dateUpdate are Python-only properties)
 docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
-INSERT IGNORE INTO `Category` (`name`, `description`, `hash`, `icon`, `dateCreate`, `dateUpdate`)
-  VALUES ('Rollback Test Category', 'Created by rollback test', UNHEX(SHA2('Rollback Test Category', 256)), 'folder', NOW(), NOW());
-INSERT IGNORE INTO `Client` (`name`, `description`, `hash`, `dateCreate`, `dateUpdate`)
-  VALUES ('Rollback Test Client', 'Created by rollback test', UNHEX(SHA2('Rollback Test Client', 256)), NOW(), NOW());
+INSERT IGNORE INTO `Category` (`name`, `description`, `hash`)
+  VALUES ('Rollback Test Category', 'Created by rollback test', UNHEX(SHA2('Rollback Test Category', 256)));
+INSERT IGNORE INTO `Client` (`name`, `description`, `hash`)
+  VALUES ('Rollback Test Client', 'Created by rollback test', UNHEX(SHA2('Rollback Test Client', 256)));
 SQL
 echo "Category and client created in MySQL"
 
