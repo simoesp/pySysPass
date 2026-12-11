@@ -89,7 +89,8 @@ if [ -z "$CLIENT_ID" ]; then
 fi
 
 # 4. Write data via pySysPass API (create an account)
-ACCOUNT_RESP=$(curl -sf -X POST "$API_BASE/accounts" \
+# Don't use -f so we can see the error response if creation fails
+ACCOUNT_RESP=$(curl -s -X POST "$API_BASE/accounts" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer ***" \
   -d "{
@@ -103,7 +104,7 @@ ACCOUNT_RESP=$(curl -sf -X POST "$API_BASE/accounts" \
     \"tag_ids\": []
   }")
 echo "Account create response: $ACCOUNT_RESP"
-echo "$ACCOUNT_RESP" | grep -q '"id"' || { echo "Account create failed" >&2; exit 1; }
+echo "$ACCOUNT_RESP" | grep -q '"id"' || { echo "Account create failed (category_id=$CATEGORY_ID client_id=$CLIENT_ID)" >&2; exit 1; }
 echo "Data written via pySysPass"
 
 # 5. Create Python extension tables (simulating Alembic 003-005+)
