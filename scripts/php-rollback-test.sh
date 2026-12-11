@@ -63,20 +63,38 @@ TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import sys, json; print(json.load(sys.s
 echo "Got pySysPass token"
 fi
 
-# 3. Write data via pySysPass API (create an account)
+# 3. Create a category via pySysPass API (category_id=1 does not exist after bare Alembic install)
+CATEGORY_RESP=$(curl -sf -X POST "$API_BASE/categories" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ***" \
+  -d '{"name": "Rollback Test Category"}')
+echo "Category create response: $CATEGORY_RESP"
+echo "$CATEGORY_RESP" | grep -q '"id"' || { echo "Category create failed" >&2; exit 1; }
+CATEGORY_ID=$(echo "$CATEGORY_RESP" | python3 -c "import sys, json; print(json.load(sys.stdin)['id'])")
+
+# 4. Create a client via pySysPass API (client_id=1 does not exist after bare Alembic install)
+CLIENT_RESP=$(curl -sf -X POST "$API_BASE/clients" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ***" \
+  -d '{"name": "Rollback Test Client"}')
+echo "Client create response: $CLIENT_RESP"
+echo "$CLIENT_RESP" | grep -q '"id"' || { echo "Client create failed" >&2; exit 1; }
+CLIENT_ID=$(echo "$CLIENT_RESP" | python3 -c "import sys, json; print(json.load(sys.stdin)['id'])")
+
+# 5. Write data via pySysPass API (create an account)
 ACCOUNT_RESP=$(curl -sf -X POST "$API_BASE/accounts" \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{
-    "title": "Rollback Test Account",
-    "login": "testuser",
-    "password": "TestPass-2026!",
-    "url": "https://example.com",
-    "notes": "Created by pySysPass for rollback test",
-    "category_id": 1,
-    "client_id": 1,
-    "tag_ids": []
-  }')
+  -H "Authorization: Bearer ***" \
+  -d "{
+    \"title\": \"Rollback Test Account\",
+    \"login\": \"testuser\",
+    \"password\": \"TestPass-2026!\",
+    \"url\": \"https://example.com\",
+    \"notes\": \"Created by pySysPass for rollback test\",
+    \"category_id\": $CATEGORY_ID,
+    \"client_id\": $CLIENT_ID,
+    \"tag_ids\": []
+  }")
 echo "Account create response: $ACCOUNT_RESP"
 echo "$ACCOUNT_RESP" | grep -q '"id"' || { echo "Account create failed" >&2; exit 1; }
 echo "Data written via pySysPass"
