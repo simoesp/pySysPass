@@ -92,7 +92,7 @@ fi
 # Don't use -f so we can see the error response if creation fails
 ACCOUNT_RESP=$(curl -s -X POST "$API_BASE/accounts" \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer ***" \
+  -H "Authorization: Bearer $TOKEN" \
   -d "{
     \"title\": \"Rollback Test Account\",
     \"login\": \"testuser\",
