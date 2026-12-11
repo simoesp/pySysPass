@@ -5,6 +5,9 @@
 # Runs inside the php-interop throwaway stack (interop-db, interop-php, interop-py).
 set -euo pipefail
 
+API_BASE="http://127.0.0.1:18401/api/v1"
+PHP_UI="http://127.0.0.1:18400"
+
 echo "=== PHP Rollback Compatibility Test ==="
 
 # Wait for pySysPass API to be ready
@@ -197,7 +200,7 @@ echo "Extension tables + alembic_version dropped"
 # PHP UI at 127.0.0.1:18400, credentials: phpadmin / PhpAdmin-Pass-2026
 # We'll curl the login endpoint and verify session cookie
 PHP_LOGIN=$(curl -sf -c /tmp/php-cookies.txt -X POST \
-  "http://127.0.0.1:18400/index.php?r=install/login" \
+  "$PHP_UI/index.php?r=install/login" \
   --data-urlencode "login=phpadmin" \
   --data-urlencode "password=PhpAdmin-Pass-2026" \
   --data-urlencode "masterpassword=Php-Master-Pass-2026" \
