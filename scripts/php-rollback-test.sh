@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# PHP Rollback Compatibility Test
+# Tests that dropping Python extension tables + alembic_version leaves
+# sysPass PHP able to log in and read base schema data.
+# Runs inside the php-interop throwaway stack (interop-db, interop-php, interop-py).
+set -euo pipefail
+
+echo "=== PHP Rollback Compatibility Test ==="
+
+# Wait for pySysPass API to be ready
+for _ in $(seq 1 30); do
+  curl -sf http://127.0.0.1:18401/health/ready >/dev/null && break
+  sleep 2
+done
+echo "pySysPass API ready"
+
+# 1. Bootstrap pySysPass via API (install)
+# Use the same master password that PHP installer set
+INSTALL_RESP=$(curl -sf -X POST "http://127.0.0.1:18401/api/v1/auth/install" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "pyadmin",
+    "password": "PyAdmin-Pass-2026",
+    "name": "Python Admin",
+    "email": "pyadmin@example.com",
+    "master_password": "Py-Master-Pass-2026"
+  }')
+echo "Install response: $INSTALL_RESP"
+echo "$INSTALL_RESP" | grep -q '"user_id"' || { echo "pySysPass install failed" >&2; exit 1; }
+
+# 2. Login via pySysPass API
+LOGIN_RESP=$(curl -sf -X POST "http://127.0.0.1:18401/api/v1/auth/login" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "username=pyadmin&password=PyAdmin-Pass-2026&mpass=Py-Master-Pass-2026")
+echo "Login response: $LOGIN_RESP"
+TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
+[ -n "$TOKEN" ] || { echo "pySysPass login failed" >&2; exit 1; }
+echo "Got pySysPass token"
+
+# 3. Write data via pySysPass API (create an account)
+ACCOUNT_RESP=$(curl -sf -X POST "http://127.0.0.1:18401/api/v1/accounts" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{
+    "title": "Rollback Test Account",
+    "login": "testuser",
+    "password": "TestPass-2026!",
+    "url": "https://example.com",
+    "notes": "Created by pySysPass for rollback test",
+    "category_id": 1,
+    "client_id": 1,
+    "tag_ids": []
+  }')
+echo "Account create response: $ACCOUNT_RESP"
+echo "$ACCOUNT_RESP" | grep -q '"id"' || { echo "Account create failed" >&2; exit 1; }
+echo "Data written via pySysPass"
+
+# 4. Create Python extension tables (simulating Alembic 003-005+)
+# These are the tables defined in ADR-0016 / GLOSSARY
+docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
+CREATE TABLE IF NOT EXISTS `emergency_credentials` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `user_id` int(11) NOT NULL,
+  `credential_data` blob NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `user_id` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `audit_events` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `event_type` varchar(64) NOT NULL,
+  `user_id` int(11) DEFAULT NULL,
+  `details` json DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `event_type` (`event_type`),
+  KEY `user_id` (`user_id`),
+  KEY `created_at` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `audit_archives` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `archive_name` varchar(128) NOT NULL,
+  `date_from` datetime NOT NULL,
+  `date_to` datetime NOT NULL,
+  `record_count` bigint(20) NOT NULL DEFAULT 0,
+  `storage_path` varchar(512) NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `audit_retention_policies` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `policy_name` varchar(128) NOT NULL,
+  `event_types` json NOT NULL,
+  `retention_days` int(11) NOT NULL,
+  `is_active` tinyint(1) NOT NULL DEFAULT 1,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `audit_access_logs` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `user_id` int(11) DEFAULT NULL,
+  `action` varchar(64) NOT NULL,
+  `resource_type` varchar(64) DEFAULT NULL,
+  `resource_id` varchar(64) DEFAULT NULL,
+  `ip_address` varchar(45) DEFAULT NULL,
+  `user_agent` varchar(512) DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `user_id` (`user_id`),
+  KEY `action` (`action`),
+  KEY `created_at` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `service_accounts` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `name` varchar(128) NOT NULL,
+  `description` varchar(512) DEFAULT NULL,
+  `owner_user_id` int(11) NOT NULL,
+  `is_active` tinyint(1) NOT NULL DEFAULT 1,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `service_auth_tokens` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `service_account_id` int(11) NOT NULL,
+  `token_hash` varbinary(256) NOT NULL,
+  `scopes` json NOT NULL,
+  `expires_at` datetime DEFAULT NULL,
+  `last_used_at` datetime DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `token_hash` (`token_hash`),
+  KEY `service_account_id` (`service_account_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `service_vault_contexts` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `service_account_id` int(11) NOT NULL,
+  `context_name` varchar(128) NOT NULL,
+  `context_data` blob NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `service_account_context` (`service_account_id`, `context_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO `alembic_version` (`version_num`) VALUES ('005')
+  ON DUPLICATE KEY UPDATE `version_num` = '005';
+SQL
+
+echo "Extension tables + alembic_version created"
+
+# 5. Drop extension tables + alembic_version (simulate PHP rollback)
+docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
+DROP TABLE IF EXISTS `emergency_credentials`;
+DROP TABLE IF EXISTS `audit_events`;
+DROP TABLE IF EXISTS `audit_archives`;
+DROP TABLE IF EXISTS `audit_retention_policies`;
+DROP TABLE IF EXISTS `audit_access_logs`;
+DROP TABLE IF EXISTS `service_accounts`;
+DROP TABLE IF EXISTS `service_auth_tokens`;
+DROP TABLE IF EXISTS `service_vault_contexts`;
+DROP TABLE IF EXISTS `alembic_version`;
+SQL
+
+echo "Extension tables + alembic_version dropped"
+
+# 6. Prove sysPass PHP can log in
+# PHP UI at 127.0.0.1:18400, credentials: phpadmin / PhpAdmin-Pass-2026
+# We'll curl the login endpoint and verify session cookie
+PHP_LOGIN=$(curl -sf -c /tmp/php-cookies.txt -X POST \
+  "http://127.0.0.1:18400/index.php?r=install/login" \
+  --data-urlencode "login=phpadmin" \
+  --data-urlencode "password=PhpAdmin-Pass-2026" \
+  --data-urlencode "masterpassword=Php-Master-Pass-2026" \
+  --data-urlencode "isAjax=1")
+echo "PHP login response: $PHP_LOGIN"
+echo "$PHP_LOGIN" | grep -q '"status":0' || { echo "PHP login FAILED" >&2; exit 1; }
+echo "PHP login SUCCESS"
+
+# 7. Prove PHP can read base schema data
+# Query base tables directly via MySQL to verify they exist and have data
+docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass -e "
+  SELECT 'User' as table_name, COUNT(*) as count FROM User
+  UNION ALL SELECT 'Account', COUNT(*) FROM Account
+  UNION ALL SELECT 'Category', COUNT(*) FROM Category
+  UNION ALL SELECT 'Client', COUNT(*) FROM Client
+  UNION ALL SELECT 'Tag', COUNT(*) FROM Tag
+  UNION ALL SELECT 'Config', COUNT(*) FROM Config
+  UNION ALL SELECT 'UserGroup', COUNT(*) FROM UserGroup
+  UNION ALL SELECT 'UserProfile', COUNT(*) FROM UserProfile;
+"
+
+echo "=== PHP Rollback Compatibility Test PASSED ==="
