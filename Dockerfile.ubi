@@ -1,0 +1,59 @@
+# UBI 9 based backend image for OpenShift / restricted SCC compatibility.
+#
+# Builds the same application as the python:3.11-slim Dockerfile (Debian
+# variant, left untouched) from a Red Hat Universal Base Image so the image
+# can be consumed on OpenShift without a custom or privileged SCC.
+#
+# See docs/adr/0015-deployment-architecture-and-infrastructure-requirements.md:
+# Deployment Profile: OpenShift; Arbitrary UID Compatibility; Read-Only Root
+# Filesystem; Writable Directory (/app/data, /app/backups, /app/plugins).
+#
+# Design notes:
+#   * ubi9/python-311 is a minimal image that ships no package manager, so no
+#     OS packages are installed here. ca-certificates and the Python SSL stack
+#     are provided by the base image.
+#   * The image runs as the base image's default unprivileged user (UID 1001).
+#     Declared writable paths are world-writable so the image accepts ANY
+#     runtime UID assigned by OpenShift restricted SCC
+#     (runAsUser: RunAsAny) without an init container or custom SCC.
+#
+# Build: podman build --network=host -t syspass-backend:ubi -f Dockerfile.ubi .
+FROM registry.access.redhat.com/ubi9/python-311@sha256:7b6cb58d3ff034df7b300800bd89a469d9bd2f739d43250d76b9c9e805307ab5
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    SYSPASS_RUNTIME_CONFIG_JSON_PATH=/app/data/runtime-config.json
+
+WORKDIR /app
+
+USER 0
+
+# Exact, hash-verified runtime dependencies; test tools are not installed.
+COPY requirements.lock .
+RUN pip install --require-hashes --no-deps -r requirements.lock
+
+# Explicit allowlist: never copy local secrets (.env*), runtime state
+# (data/, backups/, config/runtime-config.json), tests, or tooling.
+COPY alembic.ini init_db.py ./
+COPY alembic/ alembic/
+COPY schemas/ schemas/
+COPY app/ app/
+COPY config/cors-origins.json config/cors-origins.json
+
+# Code stays root-owned and read-only (read-only rootfs compatible). Only the
+# declared writable paths are writable; they are world-writable so any runtime
+# UID can use them (arbitrary UID compatibility, no init container required).
+RUN mkdir -p data backups plugins \
+    && chmod 0777 data backups plugins
+
+# Base image's default unprivileged identity (UID 1001, group 0).
+USER 1001:0
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=12s --retries=10 --start-period=30s \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=10)"
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]

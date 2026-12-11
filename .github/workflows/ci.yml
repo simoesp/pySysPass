@@ -96,6 +96,25 @@ jobs:
           --source=/repo --config=/repo/.gitleaks.toml
           --gitleaks-ignore-path=/repo/.gitleaksignore --redact
 
+  ubi-image:
+    name: UBI image build + restricted-SCC verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Build UBI backend image
+        run: docker build --tag syspass-backend:ubi -f Dockerfile.ubi .
+      - name: Verify image runs non-root
+        run: test "$(docker run --rm syspass-backend:ubi id -u)" != "0"
+      - name: Run static UBI verification tests
+        run: |
+          pip install --require-hashes -r requirements.lock
+          pip install -r requirements-dev.txt
+          python -m pytest tests/test_ubi_image.py -q
+
   backend-tests-mysql:
     name: Backend tests on canonical MySQL 8
     runs-on: ubuntu-latest

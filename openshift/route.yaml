@@ -1,0 +1,20 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: syspass-backend
+  labels:
+    app: syspass-backend
+spec:
+  host: syspass-backend.apps.example.com
+  to:
+    kind: Service
+    name: syspass-backend
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+    # Edge TLS termination: the Route terminates TLS and forwards plaintext
+    # to the backend on port 8000. For end-to-end encryption switch to
+    # termination: reencrypt and provide destinationCACertificate.
