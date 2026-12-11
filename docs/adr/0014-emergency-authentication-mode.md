@@ -4,6 +4,16 @@
 
 **Status:** **Proposed** (Pending approval)
 
+**Implementation status (IMPL-041, 2026-11-27):** Behaviours implemented and verified —
+mode-gated `POST /api/v1/auth/emergency`, mandatory MFA for every emergency identity,
+recovery-token semantics, 1-hour emergency sessions, CRITICAL-only audit events,
+2-hour auto-deactivation with session revocation, fail-closed 401 when the Alembic 003
+extension table is absent, and emergency-table state on `/health/ready`. Evidence:
+18/18 unmodified defect tests in `tests/test_emergency_auth.py` plus 4 new guards in
+`tests/test_emergency_migration.py`; `docs/tests/verification-matrix.md` row 0014.
+No PHP schema change (ADR-0002 isolation). Governance approval of the ADR itself is
+still pending; this note records implementation, not a change of decision status.
+
 ---
 
 ## Context
@@ -174,6 +184,16 @@ CREATE TABLE emergency_credentials (
    - Requires MFA verification
    - Logs all actions
 ```
+
+> **Exposure gate (impl-041):** the endpoint is registered at startup **only**
+> when `EMERGENCY_AUTH_ENABLED=true` is set in the environment (default:
+> absent/false). With the default configuration the route is not registered at
+> all and `POST /api/v1/auth/emergency` answers **404** — partially implemented
+> emergency endpoints must not be exposed in production. When the flag is set,
+> the route is mounted (`app/main.py` mounts `auth.emergency_router`) and the
+> runtime activation flag file above still gates each individual login.
+> Enablement is logged at startup and audit-logged as `auth.emergency.config`
+> (CRITICAL when exposed). See `docs/deployment.md` §Security Considerations.
 
 **Emergency Authentication Endpoint:**
 

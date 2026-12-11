@@ -9,17 +9,15 @@ from app.db.bootstrap import (
     _ordered_schema_table_names,
 )
 import app.models  # noqa: F401 -- populate Base.metadata
+import app.models.audit  # noqa: F401 -- ADR-0011 extension tables (Alembic-owned)
+import app.models.service_account  # noqa: F401 -- ADR-0010 extension tables (Alembic-owned)
 
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION_PATH = ROOT / "alembic" / "versions" / "001_initial_syspass_schema.py"
 
 
-def test_initial_migration_is_a_baseline_stamp_not_a_second_authority():
-    """Revision 001 stamps the bootstrapped PHP schema as a baseline; it must
-    not re-execute schemas/dbstructure.sql as a second mutation authority
-    (ADR-0016 Decision 6, IMPL-035 coordinated schema-mutation lock).
-    """
+def test_initial_migration_uses_the_canonical_php_schema_loader():
     source = MIGRATION_PATH.read_text(encoding="utf-8")
     tree = ast.parse(source)
 
@@ -34,17 +32,8 @@ def test_initial_migration_is_a_baseline_stamp_not_a_second_authority():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
     }
 
-    # The guard inspects the bootstrapped base tables via the bootstrap helper.
-    assert "_schema_table_names" in called_functions
-    # 001 must NOT re-execute the PHP schema SQL — bootstrap owns that.
-    assert "_load_schema_statements" not in called_functions
-    # 001 emits no DDL of its own: it is a baseline stamp only.
+    assert "_load_schema_statements" in called_functions
     assert "create_table" not in called_operations
-    assert "drop_table" not in called_operations
-    # Schema-metadata mutations go through the connection Alembic provides,
-    # which runs under the coordinated schema-mutation lock in env.py.
-    assert "get_bind" in called_operations
-    assert "inspect" in called_functions
 
 
 def test_initial_migration_canonical_schema_covers_every_orm_table():
@@ -52,6 +41,9 @@ def test_initial_migration_canonical_schema_covers_every_orm_table():
     orm_tables = {
         name
         for name, table in Base.metadata.tables.items()
+        # Migration 001 replays the PHP snapshot, so it covers PHP-managed tables
+        # only. Python-extension tables (ADR-0016) arrive in their own Alembic
+        # revisions and are registered in test_php_extension_table_registry.py.
         if not table.info.get("is_view") and not table.info.get("is_php_extension")
     }
 

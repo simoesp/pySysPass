@@ -7,28 +7,38 @@
     },
     {
       "rule_id": "py/weak-sensitive-data-hashing",
-      "primary_location_line_hash": "3b03b7454a0a771:1",
+      "primary_location_line_hash": "44dc401bdd2c30ac:1",
       "reason": "Defuse v2 requires this SHA-256 prehash before PBKDF2."
     },
     {
       "rule_id": "py/weak-sensitive-data-hashing",
-      "primary_location_line_hash": "421d9c8ed5ee20ec:1",
+      "primary_location_line_hash": "e85ef3ccbedf11f7:1",
       "reason": "Defuse v2 requires this SHA-256 prehash before PBKDF2."
     },
     {
       "rule_id": "py/weak-sensitive-data-hashing",
-      "primary_location_line_hash": "58cdae864aa9b6cf:1",
+      "primary_location_line_hash": "e98857b7b4b23f15:1",
       "reason": "Defuse v2 requires this SHA-256 prehash before PBKDF2."
     },
     {
       "rule_id": "py/weak-sensitive-data-hashing",
-      "primary_location_line_hash": "60c9faf3a8ba5a83:1",
+      "primary_location_line_hash": "f184a42512c2e2c9:1",
       "reason": "Defuse v2 requires this SHA-256 prehash before PBKDF2."
     },
     {
       "rule_id": "py/weak-sensitive-data-hashing",
-      "primary_location_line_hash": "33c44f12e317985b:1",
+      "primary_location_line_hash": "e9816ab8be583199:1",
       "reason": "Defuse v2 requires this SHA-256 prehash before PBKDF2."
+    },
+    {
+      "rule_id": "py/weak-sensitive-data-hashing",
+      "primary_location_line_hash": "b3979f9586a9d56:1",
+      "reason": "Master password >72 chars truncated via SHA-256 to match PHP bcrypt input limit; output feeds bcrypt, not stored."
+    },
+    {
+      "rule_id": "py/weak-sensitive-data-hashing",
+      "primary_location_line_hash": "36e9d78b1de6493b:1",
+      "reason": "Service vault fingerprint for cache validation; not password storage."
     },
     {
       "rule_id": "py/weak-sensitive-data-hashing",

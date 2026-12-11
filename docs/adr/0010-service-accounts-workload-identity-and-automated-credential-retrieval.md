@@ -336,9 +336,10 @@ ALTER TABLE Config ADD COLUMN service_vault_key_encrypted BOOLEAN DEFAULT FALSE;
    - Stores in AuthTokenMetadata
 
 3. Server creates ServiceVaultContext:
-   - Encrypts master password with SERVICE_VAULT_KEY
-   - Encrypts service key with SERVICE_VAULT_KEY
-   - Stores in ServiceVaultContext
+   - Creation plus an explicit Provisioning Grant (GOV-002B)
+   - The grant envelope seals the master password under the per-service DEK
+   - The DEK is wrapped by the root key (SERVICE_VAULT_KEY or keyring)
+   - Context is derived from the grant on demand
 
 4. Server sends response:
    {
@@ -495,12 +496,13 @@ IMPL-013/IMPL-014 implemented a versioned service vault keyring with per-service
 - `SERVICE_VAULT_KEY` from environment or settings is authoritative when no keyring is explicitly configured.
 - A keyring is additive and opt-in only: it is used only when explicitly configured (`SERVICE_VAULT_KEYRING_PATH` or a keyring file at a default path), and it must not silently override `SERVICE_VAULT_KEY`.
 - No silent precedence override: the resolution order and which source won must be observable, not implicit.
+- **Resolved by owner decision D-a (2026-11-28):** precedence between the two sources is never implicit. The new setting `SERVICE_VAULT_KEY_SOURCE` (`'env'` | `'keyring'` | unset) selects the authoritative source explicitly. Unset with exactly one source present selects that source; unset with BOTH sources present is a configuration error (startup refuses, naming `SERVICE_VAULT_KEY_SOURCE`). The selected source is validated (present, readable, ≥ 32 bytes, valid current keyring key) and a failure of the selected source is an error — never a fallback to the other source, never an ephemeral key. With no source present at all the vault is disabled and the key is optional.
 
 ### 17.3 Implemented resolution order (observed in code)
 
-`app/core/service_vault_crypto.resolve_service_vault_key()` resolves: explicit `key` override → keyring current master key (when a keyring file exists and is readable) → settings `SERVICE_VAULT_KEY` → environment `SERVICE_VAULT_KEY`.
+`app/core/service_vault_crypto.resolve_service_vault_key()` resolves: explicit `key` override → the source named by `SERVICE_VAULT_KEY_SOURCE` (`'env'` = settings/environment `SERVICE_VAULT_KEY`, `'keyring'` = the keyring's current master key) →, when `SERVICE_VAULT_KEY_SOURCE` is unset, the single present source.
 
-**Divergence (unresolved — recorded explicitly, not silently reconciled):** the implementation gives an existing keyring file precedence over `SERVICE_VAULT_KEY`, i.e. a silent precedence override contrary to the decision in 17.2. Owner: IMPL-010 / key-hierarchy owner. Verification status: Not Verified (see 17.6).
+**Divergence RESOLVED by owner decision D-a (2026-11-28):** the earlier implementation gave an existing keyring file silent precedence over `SERVICE_VAULT_KEY`, contrary to the decision in 17.2. Under D-a the new setting `SERVICE_VAULT_KEY_SOURCE` selects the source explicitly; when both sources are present and it is unset, **startup validation refuses** with a remediation naming `SERVICE_VAULT_KEY_SOURCE` (point-of-use `resolve_service_vault_key` keeps the legacy keyring-first order so sealed contexts stay openable, but a production deployment in that state cannot start). Implemented in `select_service_vault_key_source` / `resolve_service_vault_key` / `validate_service_vault_key_source` (`app/core/service_vault_crypto.py`) and enforced at startup in `app/core/config.validate_production_settings`. Verified by `tests/test_service_vault_key_source_selection.py` (17 tests).
 
 ### 17.4 Before / After
 
@@ -542,3 +544,14 @@ Tests must use a private keyring path (`SERVICE_VAULT_KEYRING_PATH` pointed at a
 - `app/core/service_vault_keyring` (keyring, DEK wrap/rotate)
 - `tests/conftest.py` `isolated_service_vault_state` (test isolation)
 - Coordinator decision on IMPL-010 (2026-11-27 05:2x WET)
+
+## 19. Implementation notes — IMPL-042 (2026-11-29)
+
+Fixes for the ADR-0010 regressions tracked as IMPL-042 (threats T-IDI-08, T-API-02, T-CFG-05; audit finding P0-1):
+
+- **Forward security on revocation (§5).** Revoking a context (explicit `revoke_context`, master-password rotation hook, token expiry, service deletion) now registers the context blob's AEAD nonce in a fail-closed revoked-blob registry (`app/core/service_vault_crypto.mark_context_blob_revoked`), so `decrypt_service_vault_context` refuses the blob afterwards even under the flat `SERVICE_VAULT_KEY` codec. With the operator keyring active, the affected service DEKs are rotated as part of the same hook, so stored ciphertext cannot be re-opened with the old DEK. Re-provisioning after a rotation requires deployment-grade master material (unlock artifact or live login fingerprint, `MasterKeyProvider.resolve_deployment_master`); without it the request fails closed.
+- **Transaction-neutral revocation API (P0-1).** `ServiceVaultContextService.revoke_context`, `rotate_master_password` and `delete_service` never commit or roll back the caller-supplied session: they flush and raise on failure, so a failure inside revocation leaves no committed partial state. The audit events they write use `AuditService.log_event(..., commit=False)`. Standalone callers use the explicit committing wrappers `revoke_context_committed` / `rotate_master_password_committed`. This is the stable contract SEC-P9 (master-password rotation) builds on.
+- **Keyring file location policy (T-CFG-05).** Default keyring path resolution is an additive fallback chain: explicit argument, then `SERVICE_VAULT_KEYRING_PATH`, then the first *usable* default — system path `/etc/syspass/service-vault-keyring.json`, then the XDG per-user config dir (`$XDG_CONFIG_HOME/syspass/…`, default `~/.config/syspass/…`), then the checkout `config/`. Usability is probed non-destructively (an existing file must hold real key material; otherwise the nearest existing ancestor must be writable), so unprivileged processes never hit an unwritable default. Activation remains opt-in: `keyring_configured()` is true only with an explicit `SERVICE_VAULT_KEYRING_PATH`.
+- **Operator bootstrap (ADR-0011).** Provisioning with a hand-carried master and no deployment artifact/live fingerprint records an operator-scoped `AUTH_SERVICE_CREATED` event (`actor_type=service`, `actor_username=service-vault-operator`, `operator_bootstrap=true`).
+
+Verified by `tests/test_service_vault_forward_security.py` (2), `tests/test_service_vault_operator_bootstrap.py` (1), `tests/test_impl010_seal_matrix.py` (PermissionError resolved via path selection), plus new matrices `tests/test_service_vault_keyring_path_precedence.py` and `tests/test_service_vault_revocation_contract.py` (transaction-neutrality + fault injection).

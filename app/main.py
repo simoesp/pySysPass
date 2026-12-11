@@ -3,7 +3,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-from app.core.config import settings, validate_production_settings
+from app.core.config import settings, validate_production_settings, _is_adopted_install
+from app.core.runtime_json_config import load_runtime_json_config
 from app.db.bootstrap import bootstrap_database_on_startup
 from app.db import base as db_base
 from app.db.base import SchemaMutationError
@@ -11,11 +12,13 @@ from app.api.v1 import (
     accounts, auth, categories, clients, users, two_factor, tags, history,
     files, public_links, notifications, user_groups, user_profiles, security,
     config_settings, custom_fields, account_sharing, import_export, auth_tokens,
-    security_logs, password_reset, ldap, item_presets, backup, plugins,
+    security_logs, password_reset, ldap, item_presets, backup, plugins, audit,
+    service_accounts, service_vault_grants,
 )
 from app.services.readiness_service import run_readiness_checks
 from app.services.runtime_policy import get_policy
 from app.services.task_service import task_service
+from app.services.emergency_auth import emergency_endpoint_enabled
 from app.core.operations import record_failure
 from contextlib import asynccontextmanager
 import logging
@@ -56,6 +59,10 @@ _AUDIT_ROUTES: list[tuple[str, re.Pattern, str, str]] = [
     ("PUT",    re.compile(r"^/api/v1/plugins/.+/config$"),       "plugin.config.update", "WARN"),
     ("POST",   re.compile(r"^/api/v1/import"),                   "import.run",           "WARN"),
     ("DELETE", re.compile(r"^/api/v1/audit-log$"),              "auditlog.clear",       "WARN"),
+    ("POST",   re.compile(r"^/api/v1/service-accounts$"),                  "service_account.create",       "INFO"),
+    ("DELETE", re.compile(r"^/api/v1/service-accounts/\d+$"),              "service_account.disable",      "INFO"),
+    ("POST",   re.compile(r"^/api/v1/service-accounts/\d+/tokens$"),       "service_account.token.create", "INFO"),
+    ("POST",   re.compile(r"^/api/v1/service-accounts/auth$"),              "service_account.auth",         "INFO"),
 ]
 
 
@@ -92,6 +99,19 @@ def _get_user_from_request(request: Request):
 async def lifespan(application: FastAPI):
     validate_production_settings(settings)
     bootstrap_database_on_startup()
+    _audit_emergency_gate_config()
+    # IMPL-036: Generate salt on fresh install bootstrap; adopted installs
+    # must already have SYSPASS_PASSWORD_SALT set (validated above).
+    if not _is_adopted_install(settings):
+        from app.core.runtime_json_config import save_runtime_json_config, load_runtime_json_config
+        import secrets
+        runtime = load_runtime_json_config()
+        runtime.setdefault("compatibility", {})
+        runtime["compatibility"]["passwordSalt"] = secrets.token_hex(32)
+        save_runtime_json_config(runtime)
+        logger.warning(
+            "Fresh pySysPass install: generated and persisted passwordSalt to runtime JSON."
+        )
     # No jobs are registered by default: backups and expiry notices are not
     # automated (docs/installation.md). Do not run an empty scheduler thread.
     if task_service.tasks:
@@ -132,6 +152,33 @@ def _write_audit_event(action, level, description, user_id, username, ip) -> Non
         )
     finally:
         db.close()
+
+
+def _audit_emergency_gate_config() -> None:
+    """Audit-log the emergency-endpoint exposure gate at startup (ADR-0014).
+
+    Records whether EMERGENCY_AUTH_ENABLED exposed POST /api/v1/auth/emergency
+    in this process: CRITICAL when the break-glass route is registered, INFO
+    when the default-deny configuration kept it unregistered. An audit-write
+    failure never breaks startup.
+    """
+    enabled = emergency_endpoint_enabled()
+    description = (
+        f"Startup exposure gate EMERGENCY_AUTH_ENABLED={'true' if enabled else 'false'}: "
+        f"POST /api/v1/auth/emergency {'registered' if enabled else 'not registered (default-deny)'}"
+    )
+    logger.log(logging.CRITICAL if enabled else logging.INFO, "%s", description)
+    try:
+        _write_audit_event(
+            "auth.emergency.config",
+            "CRITICAL" if enabled else "INFO",
+            description,
+            0,
+            "system",
+            "127.0.0.1",
+        )
+    except Exception:
+        logger.exception("Failed to audit-log emergency exposure gate config at startup")
 
 
 @app.middleware("http")
@@ -193,6 +240,22 @@ app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.TRUSTED_PROXY_
 
 # Include routers
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
+# ADR-0014 exposure gate (impl-041): the break-glass endpoint is registered
+# ONLY when EMERGENCY_AUTH_ENABLED is explicitly set at startup. Default
+# (absent/false): the route is not registered at all and
+# POST /api/v1/auth/emergency answers 404. When the flag is set, the route is
+# mounted and the /var/run/syspass activation flag file still gates each login.
+if emergency_endpoint_enabled():
+    app.include_router(auth.emergency_router, prefix="/api/v1/auth", tags=["Authentication"])
+    logger.critical(
+        "EMERGENCY_AUTH_ENABLED is set: POST /api/v1/auth/emergency registered "
+        "(ADR-0014 break-glass route exposed; per-login activation flag still required)"
+    )
+else:
+    logger.info(
+        "EMERGENCY_AUTH_ENABLED not set: POST /api/v1/auth/emergency NOT registered "
+        "(default-deny per ADR-0014; set EMERGENCY_AUTH_ENABLED=true at startup to expose)"
+    )
 app.include_router(accounts.router, prefix="/api/v1", tags=["Accounts"])
 app.include_router(categories.router, prefix="/api/v1", tags=["Categories"])
 app.include_router(clients.router, prefix="/api/v1", tags=["Clients"])
@@ -212,11 +275,14 @@ app.include_router(account_sharing.router, prefix="/api/v1", tags=["Account Shar
 app.include_router(import_export.router, prefix="/api/v1", tags=["Import/Export"])
 app.include_router(auth_tokens.router, prefix="/api/v1", tags=["API Authorizations"])
 app.include_router(security_logs.router, prefix="/api/v1", tags=["Security & Audit"])
+app.include_router(audit.router, prefix="/api/v1", tags=["Audit Logging"])
 app.include_router(password_reset.router, prefix="/api/v1/auth", tags=["Password Reset"])
 app.include_router(ldap.router, prefix="/api/v1", tags=["LDAP"])
 app.include_router(item_presets.router, prefix="/api/v1", tags=["Item Presets"])
 app.include_router(backup.router, prefix="/api/v1", tags=["Backup"])
 app.include_router(plugins.router, prefix="/api/v1", tags=["Plugins"])
+app.include_router(service_accounts.router, prefix="/api/v1", tags=["Service Accounts"])
+app.include_router(service_vault_grants.router, prefix="/api/v1", tags=["Service Vault Grants"])
 
 @app.exception_handler(SchemaMutationError)
 async def schema_mutation_exception_handler(request: Request, exc: SchemaMutationError):
@@ -240,7 +306,33 @@ async def health():
 async def readiness():
     """Readiness: configuration, database, canonical schema, and storage."""
     result = await run_readiness_checks(db_base.engine)
+    # Expose get_password_salt() provenance for IMPL-036 / ADR-0017 V-02
+    from app.core.syspass_runtime_config import load_syspass_runtime_config
+    runtime = load_syspass_runtime_config()
+    salt = runtime.get("passwordSalt") or settings.SYSPASS_PASSWORD_SALT or ""
+    # Determine provenance following the same priority: JSON -> XML -> cache -> env
+    provenance = "none"
+    if salt:
+        # Check runtime JSON compatibility first
+        try:
+            rj = load_runtime_json_config()
+            if rj.get("compatibility", {}).get("passwordSalt") == salt:
+                provenance = "runtime-config.json"
+            else:
+                provenance = "config.xml"
+        except Exception:
+            provenance = "config.xml"
+    salt_info = {"salt": salt, "provenance": provenance} if salt or salt == "" else {"salt": "", "provenance": "none"}
+    result["salt_provenance"] = salt_info
     return JSONResponse(
         status_code=200 if result["ready"] else 503,
-        content={"status": "ready" if result["ready"] else "not_ready", "checks": result["checks"]},
+        content={
+            "status": "ready" if result["ready"] else "not_ready",
+            "checks": result["checks"],
+            # ADR-0014: expose emergency extension-table state. The fallback
+            # keeps the contract stable when the checker is replaced in tests.
+            "extensions": result.get(
+                "extensions", {"emergency_credentials": {"present": False}}
+            ),
+        },
     )

@@ -37,6 +37,17 @@ This glossary defines all approved domain concepts from ADR-0001 through ADR-001
 | **Key Rotation** | The process of replacing cryptographic keys while preserving access to historical data. | ADR-0008 |
 | **Authenticated Encryption** | Encryption that provides both confidentiality and integrity (e.g., AES-256-GCM). | ADR-0008 |
 
+## Service Vault Provisioning
+
+| Term | Definition | Source |
+|------|------------|--------|
+| **Provisioning Authority** | The human role allowed to grant a service account access to vault material. An administrator with an unlocked vault session (password plus MFA, then vault unlock), acting for themselves, never through a service token. | GOV-002B |
+| **Provisioning Grant** | A persisted, versioned authorization record that binds one service account to (a) a grant envelope, (b) the master-password version it was sealed under, (c) the root-key version, (d) an absolute expiry, and (e) the granting authority. The only durable source from which a service vault context may be derived. | GOV-002B |
+| **Grant Envelope** | The master password sealed with AES-256-GCM under the per-service DEK. The DEK is wrapped by the root key. The AAD binds service id, grant id, master version and root-key version. | GOV-002B |
+| **Grant Lifetime** | The absolute expiration of a provisioning grant. Default 30 days, maximum 90 days, configurable lower. | GOV-002B |
+| **Two-Person Rule** | For export and admin scopes, one admin proposes a grant and a second admin approves within a TTL. | GOV-002B |
+| **Re-seal on Rotation** | When the master password is rotated, every active grant is re-sealed under the new master version in the same transaction. | GOV-002B |
+
 ## Service Vault Contexts
 
 | Term | Definition | Source |
