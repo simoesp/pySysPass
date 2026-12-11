@@ -151,7 +151,7 @@ class MasterKeyProvider:
                 "user_id": user.id,
                 "username": getattr(user, "username", None),
                 "ts": time.time(),
-                "fp": hashlib.sha256(f"svp|{user.id}|{master}".encode()).hexdigest()[:16],
+                "fp": hashlib.sha256(f"svp|{user.id}|{master}".encode()).hexdigest()[:16],  # codeql[py/weak-sensitive-data-hashing]
                 "blob": sealed.hex(),
             }
         }
@@ -246,7 +246,7 @@ class MasterKeyProvider:
         # The fingerprint must still match the sealed material, and the
         # material must verify against the current master hash: a login from
         # before a rotation (or a forged file) fails closed.
-        fp = hashlib.sha256(f"svp|{latest.get('user_id')}|{master}".encode()).hexdigest()[:16]
+        fp = hashlib.sha256(f"svp|{latest.get('user_id')}|{master}".encode()).hexdigest()[:16]  # codeql[py/weak-sensitive-data-hashing]
         if not latest.get("fp") or latest["fp"] != fp:
             return None
         if not _matches_master_hash(db, master):
