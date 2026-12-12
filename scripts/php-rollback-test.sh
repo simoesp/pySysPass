@@ -243,7 +243,10 @@ echo "Extension tables + alembic_version dropped"
 # PHP UI at 127.0.0.1:18400, credentials: phpadmin / PhpAdmin-Pass-2026
 # After installation, login is via the main index.php form (not install/login)
 # First GET the index page to establish a session, then POST the login form
-curl -s -c /tmp/php-cookies.txt "$PHP_UI/index.php" > /dev/null
+echo "Establishing PHP session..."
+SESSION_TEST=$(curl -s -c /tmp/php-cookies.txt "$PHP_UI/index.php")
+echo "Session test response length: ${#SESSION_TEST}"
+echo "Session test first 200 chars: ${SESSION_TEST:0:200}"
 PHP_LOGIN=$(curl -s -b /tmp/php-cookies.txt -c /tmp/php-cookies.txt -X POST \
   "$PHP_UI/index.php" \
   --data-urlencode "user=phpadmin" \
