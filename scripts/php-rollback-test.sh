@@ -212,6 +212,11 @@ CREATE TABLE IF NOT EXISTS `service_vault_contexts` (
   UNIQUE KEY `service_account_context` (`service_account_id`, `context_name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS `alembic_version` (
+  `version_num` varchar(32) NOT NULL,
+  PRIMARY KEY (`version_num`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 INSERT INTO `alembic_version` (`version_num`) VALUES ('005')
   ON DUPLICATE KEY UPDATE `version_num` = '005';
 SQL
