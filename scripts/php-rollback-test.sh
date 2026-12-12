@@ -65,7 +65,10 @@ fi
 
 # 3. Insert default category and client directly into MySQL (they don't exist after bare Alembic install)
 # The PHP installer may already create default rows; INSERT IGNORE handles duplicates gracefully.
-docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
+# NOTE: `docker exec -i` is REQUIRED so the heredoc SQL is delivered to mysql's stdin. Without -i
+# the heredoc is dropped, mysql reads EOF, exits 0 having executed nothing, and the INSERTs silently
+# no-op (this was the root cause of "Unknown client id: 1" in TEST-015).
+docker exec -i interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
 INSERT IGNORE INTO `Category` (`name`, `description`, `hash`)
   VALUES ('Rollback Test Category', 'Created by rollback test', UNHEX(SHA2('Rollback Test Category', 256)));
 INSERT IGNORE INTO `Client` (`name`, `description`, `hash`)
@@ -78,14 +81,21 @@ CATEGORY_ID=$(docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -pr
 CLIENT_ID=$(docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass -N -e "SELECT id FROM Client WHERE name='Rollback Test Client' LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
 echo "Resolved Category ID: '${CATEGORY_ID}', Client ID: '${CLIENT_ID}'"
 
-# Fallback: use ID 1 if our row wasn't found (PHP installer may have pre-created default rows)
+# Fallback: if our named row wasn't found, reuse an existing row (the PHP installer may have
+# pre-created default rows). Do NOT blindly assume ID 1 exists -- on a bare Alembic install the
+# table can be empty, and a non-existent ID surfaces later as a confusing "Unknown client id" error.
 if [ -z "$CATEGORY_ID" ]; then
-  CATEGORY_ID=1
-  echo "Using fallback Category ID: $CATEGORY_ID"
+  CATEGORY_ID=$(docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass -N -e "SELECT id FROM Category ORDER BY id LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
+  echo "Using fallback Category ID: '${CATEGORY_ID}'"
 fi
 if [ -z "$CLIENT_ID" ]; then
-  CLIENT_ID=1
-  echo "Using fallback Client ID: $CLIENT_ID"
+  CLIENT_ID=$(docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass -N -e "SELECT id FROM Client ORDER BY id LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
+  echo "Using fallback Client ID: '${CLIENT_ID}'"
+fi
+if [ -z "$CATEGORY_ID" ] || [ -z "$CLIENT_ID" ]; then
+  echo "ERROR: no Category/Client row available (category_id='${CATEGORY_ID}', client_id='${CLIENT_ID}')." >&2
+  echo "       The INSERT above did not take effect -- check that 'docker exec -i' forwards the heredoc." >&2
+  exit 1
 fi
 
 # 4. Write data via pySysPass API (create an account)
@@ -109,7 +119,8 @@ echo "Data written via pySysPass"
 
 # 5. Create Python extension tables (simulating Alembic 003-005+)
 # These are the tables defined in ADR-0016 / GLOSSARY
-docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
+# NOTE: `docker exec -i` is REQUIRED so the heredoc SQL reaches mysql's stdin (see step 3).
+docker exec -i interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
 CREATE TABLE IF NOT EXISTS `emergency_credentials` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `user_id` int(11) NOT NULL,
@@ -208,7 +219,8 @@ SQL
 echo "Extension tables + alembic_version created"
 
 # 5. Drop extension tables + alembic_version (simulate PHP rollback)
-docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
+# NOTE: `docker exec -i` is REQUIRED so the heredoc SQL reaches mysql's stdin (see step 3).
+docker exec -i interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass <<'SQL'
 DROP TABLE IF EXISTS `emergency_credentials`;
 DROP TABLE IF EXISTS `audit_events`;
 DROP TABLE IF EXISTS `audit_archives`;
