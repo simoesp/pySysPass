@@ -261,10 +261,17 @@ done
 echo "Establishing PHP session..."
 SESSION_TEST=$(curl -s -L -c /tmp/php-cookies.txt "$PHP_UI/index.php")
 echo "Session test response length: ${#SESSION_TEST}"
-echo "Session test first 200 chars: ${SESSION_TEST:0:200}"
-# The login form submits to index.php?r=auth/login (not just index.php)
+# Extract form action from login page
+FORM_ACTION=$(echo "$SESSION_TEST" | grep -o 'form[^>]*action="[^"]*"' | head -1 | sed 's/.*action="\([^"]*\)".*/\1/')
+echo "Form action: $FORM_ACTION"
+# The login form submits to the form action URL
+LOGIN_URL="$PHP_UI/$FORM_ACTION"
+if [ -z "$FORM_ACTION" ]; then
+  LOGIN_URL="$PHP_UI/index.php"
+fi
+echo "Login URL: $LOGIN_URL"
 PHP_LOGIN=$(curl -s -L -b /tmp/php-cookies.txt -c /tmp/php-cookies.txt -X POST \
-  "$PHP_UI/index.php?r=auth/login" \
+  "$LOGIN_URL" \
   --data-urlencode "user=phpadmin" \
   --data-urlencode "pass=PhpAdmin-Pass-2026" \
   --data-urlencode "masterpassword=Php-Master-Pass-2026" \
