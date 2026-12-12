@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: syspass-backend
+  labels:
+    app: syspass-backend
+spec:
+  ports:
+  - port: 8000
+    targetPort: 8000
+    name: http
+    protocol: TCP
+  selector:
+    app: syspass-backend
+  type: ClusterIP
