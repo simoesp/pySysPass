@@ -242,7 +242,8 @@ echo "Extension tables + alembic_version dropped"
 # 6. Prove sysPass PHP can log in
 # PHP UI at 127.0.0.1:18400, credentials: phpadmin / PhpAdmin-Pass-2026
 # We'll curl the login endpoint and verify session cookie
-PHP_LOGIN=$(curl -sf -c /tmp/php-cookies.txt -X POST \
+# Remove -f temporarily to see error response if login fails
+PHP_LOGIN=$(curl -s -c /tmp/php-cookies.txt -X POST \
   "$PHP_UI/index.php?r=install/login" \
   --data-urlencode "login=phpadmin" \
   --data-urlencode "password=PhpAdmin-Pass-2026" \
