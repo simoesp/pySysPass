@@ -26,3 +26,8 @@ python-dotenv>=1.2.4
 schedule>=1.2.2
 Pillow>=12.3.0  # password-as-image (sysPass ImageUtil)
 ldap3>=2.9.1
+
+# Security scan fixes - pin vulnerable transitive deps
+dnspython>=2.9.2
+opentelemetry-api>=1.45.2
+pyasn1>=0.6.5
