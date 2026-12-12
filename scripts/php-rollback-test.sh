@@ -262,8 +262,9 @@ echo "Establishing PHP session..."
 SESSION_TEST=$(curl -s -L -c /tmp/php-cookies.txt "$PHP_UI/index.php")
 echo "Session test response length: ${#SESSION_TEST}"
 echo "Session test first 200 chars: ${SESSION_TEST:0:200}"
+# The login form submits to index.php?r=auth/login (not just index.php)
 PHP_LOGIN=$(curl -s -L -b /tmp/php-cookies.txt -c /tmp/php-cookies.txt -X POST \
-  "$PHP_UI/index.php" \
+  "$PHP_UI/index.php?r=auth/login" \
   --data-urlencode "user=phpadmin" \
   --data-urlencode "pass=PhpAdmin-Pass-2026" \
   --data-urlencode "masterpassword=Php-Master-Pass-2026" \
