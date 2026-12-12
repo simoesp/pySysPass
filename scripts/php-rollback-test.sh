@@ -259,10 +259,10 @@ for attempt in {1..30}; do
 done
 # First GET the index page to establish a session, then POST the login form
 echo "Establishing PHP session..."
-SESSION_TEST=$(curl -s -c /tmp/php-cookies.txt "$PHP_UI/index.php")
+SESSION_TEST=$(curl -s -L -c /tmp/php-cookies.txt "$PHP_UI/index.php")
 echo "Session test response length: ${#SESSION_TEST}"
 echo "Session test first 200 chars: ${SESSION_TEST:0:200}"
-PHP_LOGIN=$(curl -s -b /tmp/php-cookies.txt -c /tmp/php-cookies.txt -X POST \
+PHP_LOGIN=$(curl -s -L -b /tmp/php-cookies.txt -c /tmp/php-cookies.txt -X POST \
   "$PHP_UI/index.php" \
   --data-urlencode "user=phpadmin" \
   --data-urlencode "pass=PhpAdmin-Pass-2026" \
