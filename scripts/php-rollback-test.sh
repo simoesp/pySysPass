@@ -242,6 +242,15 @@ echo "Extension tables + alembic_version dropped"
 # 6. Prove sysPass PHP can log in
 # PHP UI at 127.0.0.1:18400, credentials: phpadmin / PhpAdmin-Pass-2026
 # After installation, login is via the main index.php form (not install/login)
+# First check if PHP UI is responding
+echo "Checking PHP UI health..."
+HEALTH_CHECK=$(curl -s -o /dev/null -w "%{http_code}" "$PHP_UI/index.php")
+echo "PHP UI health check HTTP status: $HEALTH_CHECK"
+if [ "$HEALTH_CHECK" != "200" ]; then
+  echo "PHP UI not responding (HTTP $HEALTH_CHECK)" >&2
+  docker logs interop-php 2>&1 | tail -30 >&2 || true
+  exit 1
+fi
 # First GET the index page to establish a session, then POST the login form
 echo "Establishing PHP session..."
 SESSION_TEST=$(curl -s -c /tmp/php-cookies.txt "$PHP_UI/index.php")
