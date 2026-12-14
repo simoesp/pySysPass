@@ -237,6 +237,48 @@ def get_current_user(
     user_id = payload.get("user_id")
     if not isinstance(user_id, int) or isinstance(user_id, bool):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+
+    # Emergency tokens (ADR-0014): user_id points to EmergencyCredentials, not User.
+    # Check the is_emergency flag and resolve against the emergency table.
+    if payload.get("is_emergency"):
+        from app.models.account import EmergencyCredentials
+        from app.services.emergency_auth import emergency_session_fingerprint, is_active as emergency_is_active
+
+        # Emergency sessions are tied to mode lifetime: if the flag file is
+        # gone (deactivated), the session is invalid even if the JWT hasn't expired.
+        if not emergency_is_active():
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Emergency mode deactivated")
+
+        cred = db.query(EmergencyCredentials).filter(EmergencyCredentials.id == user_id).first()
+        if cred is None or not cred.enabled:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+
+        # Verify session fingerprint and revocation
+        fingerprint = payload.get("sfp")
+        if (
+            not isinstance(fingerprint, str)
+            or not payload.get("jti")
+            or not hmac.compare_digest(fingerprint, emergency_session_fingerprint(cred))
+            or session_store.is_revoked(payload)
+        ):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or revoked")
+
+        return {
+            "id": cred.id,
+            "username": cred.username,
+            "master_pass": None,  # Emergency sessions have no vault access
+            "is_admin": False,
+            "is_admin_app": False,
+            "is_admin_acc": False,
+            "is_emergency": True,
+            "session": {
+                "jti": payload["jti"],
+                "exp": payload.get("exp"),
+                "auth_time": payload.get("auth_time", payload.get("iat")),
+            },
+        }
+
+    # Regular User JWT
     user = db.query(User).filter(User.id == user_id).first()
     if user is None or not user.isUserEnabled:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
