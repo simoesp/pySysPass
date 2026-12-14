@@ -14,6 +14,7 @@ from app.services.account_service import AccountService
 from app.models.account import User, UserGroup, UserProfile
 from app.schemas.user_profile import ProfilePermissions
 import secrets
+from pathlib import Path
 
 from tests.account_refs import add_reference_rows
 from tests.seed_data import seed_demo_workspace
@@ -38,6 +39,13 @@ if SUITE_MYSQL_URL:
     from app.db.bootstrap import bootstrap_database
 
     bootstrap_database(engine)
+    db_url = engine.url.render_as_string(hide_password=False)
+    _os.environ["DATABASE_URL"] = db_url
+    from app.core.config import settings
+    from alembic.command import upgrade as alembic_upgrade
+    from alembic.config import Config
+    settings.DATABASE_URL = db_url
+    alembic_upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
 
     @atexit.register
     def _drop_suite_database() -> None:
