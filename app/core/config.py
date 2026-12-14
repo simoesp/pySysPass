@@ -37,6 +37,7 @@ def _load_origin_list(path_value: str | os.PathLike[str]) -> list[str]:
 class Settings(BaseSettings):
     model_config = ConfigDict(
         env_file=".env",
+        secrets_dir="/run/secrets",
         case_sensitive=False,
         extra="ignore",
     )
@@ -154,6 +155,13 @@ def validate_production_settings(config: Settings) -> None:
             errors.append(f"{name} must be explicitly configured with at least 32 bytes")
         elif value.lower().startswith(("change-this-", "replace-with-", "test-")):
             errors.append(f"{name} must not use a sample value")
+    # SECRET_KEY_PREVIOUS: optional, but when set must be >=32 bytes (empty string = unset)
+    prev_value = config.SECRET_KEY_PREVIOUS
+    if prev_value and prev_value.strip():
+        if len(prev_value.strip().encode()) < 32:
+            errors.append("SECRET_KEY_PREVIOUS must be at least 32 bytes when set")
+        elif prev_value.lower().startswith(("change-this-", "replace-with-", "test-")):
+            errors.append("SECRET_KEY_PREVIOUS must not use a sample value")
     if "*" in config.TRUSTED_PROXY_HOSTS:
         errors.append("TRUSTED_PROXY_HOSTS must identify specific proxy addresses or networks")
     # Effective-salt compatibility (IMPL-036 / ADR-0017 V-02)

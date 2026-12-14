@@ -99,7 +99,7 @@ def _check_keyring_permissions(path: Path) -> None:
         return
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
-        raise BackupKeyUnreadable(
+        raise BackupKeyUnreadableError(
             f"Backup keyring {path} is readable/writable by group or others "
             f"(mode {mode:04o}); ADR-0013 requires 0400"
         )
@@ -110,10 +110,10 @@ def _load_keyring(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise BackupKeyUnreadable(f"Backup keyring {path} is unreadable: {exc}") from exc
+        raise BackupKeyUnreadableError(f"Backup keyring {path} is unreadable: {exc}") from exc
     keys = data.get("keys") if isinstance(data, dict) else None
     if not isinstance(keys, dict) or not keys:
-        raise BackupKeyUnreadable(
+        raise BackupKeyUnreadableError(
             f"Backup keyring {path} has no 'keys' map (expected "
             '{"current": "<id>", "keys": {"<id>": "<64 hex>"}})'
         )
@@ -122,17 +122,17 @@ def _load_keyring(path: Path) -> dict:
 
 def _decode_key(key_id: str, raw: object, *, path: Path) -> bytes:
     if not KEY_ID_PATTERN.match(key_id):
-        raise BackupKeyUnreadable(f"Backup keyring {path} has an invalid key id {key_id!r}")
+        raise BackupKeyUnreadableError(f"Backup keyring {path} has an invalid key id {key_id!r}")
     if not isinstance(raw, str) or len(raw) != 64:
-        raise BackupKeyUnreadable(
+        raise BackupKeyUnreadableError(
             f"Backup key {key_id!r} in {path} must be 32 bytes (64 hex characters)"
         )
     try:
         key = bytes.fromhex(raw)
     except ValueError as exc:
-        raise BackupKeyUnreadable(f"Backup key {key_id!r} in {path} is not valid hex") from exc
+        raise BackupKeyUnreadableError(f"Backup key {key_id!r} in {path} is not valid hex") from exc
     if len(key) != 32:
-        raise BackupKeyUnreadable(f"Backup key {key_id!r} in {path} must be exactly 32 bytes")
+        raise BackupKeyUnreadableError(f"Backup key {key_id!r} in {path} must be exactly 32 bytes")
     return key
 
 
@@ -142,7 +142,7 @@ def current_key(keyring_path: Optional[str] = None) -> tuple[str, bytes]:
     data = _load_keyring(path)
     key_id = data.get("current")
     if not isinstance(key_id, str) or key_id not in data["keys"]:
-        raise BackupKeyUnreadable(
+        raise BackupKeyUnreadableError(
             f"Backup keyring {path} 'current' id is missing or not present in 'keys'"
         )
     return key_id, _decode_key(key_id, data["keys"][key_id], path=path)
