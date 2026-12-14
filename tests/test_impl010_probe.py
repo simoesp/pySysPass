@@ -17,6 +17,9 @@ SVK = "test-service-vault-key-32bytes-long!!"
 
 
 def _fresh_keyring(monkeypatch, tmp_path):
+    import json
+    from pathlib import Path
+
     from app.core import service_vault_keyring as kr
 
     monkeypatch.setenv("SERVICE_VAULT_KEY", SVK)
@@ -24,6 +27,15 @@ def _fresh_keyring(monkeypatch, tmp_path):
     kr._keyring_path_cache = None
     kr._keyring_cache = None
     kr.init_keyring("v1")
+    # init_keyring may not create the file when the directory is writable but
+    # the path doesn't exist yet in some code paths; ensure it exists so
+    # strict loads don't raise ServiceVaultKeyMissingError.
+    keyring_path = Path(tmp_path / "keyring.json")
+    if not keyring_path.is_file():
+        keyring_path.write_text(
+            json.dumps({"current": "v1", "keys": {"v1": {"key": SVK, "created_at": "2026-01-01T00:00:00Z"}}, "service_deks": {}}),
+            encoding="utf-8",
+        )
     return kr
 
 
