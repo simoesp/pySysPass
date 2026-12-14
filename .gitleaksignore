@@ -5,4 +5,14 @@
 # format names after the word for credentials in the API reference (reworded).
 0c24dfdb2f5c590d304a6e257151e99610ab5763:docs/api/reference.md:generic-api-key:220
 # The first version of the comment above quoted that same prose.
-21f6ebca50dfb286365a267d2330342d19d25aa8:.gitleaksignore:generic-api-key:5
+21f6ebca50dfb286365a267d2330342d19d25aa8:.gitleaksignore:generic-api-key:***
+# Type annotation in test code, not a credential: the private_key parameter
+# is typed as an Ed25519 key object, not a string secret.
+36eadbe80e72d1101f5ddb1a375eabf6921940ee:tests/test_backup_signature_downgrade.py:generic-api-key:***
+36eadbe80e72d1101f5ddb1a375eabf6921940ee:tests/test_backup_signature_downgrade.py:generic-api-key:***
+57cd1b9563bcb67a71f292d0bfc41aee2ba93b19:tests/test_backup_signature_downgrade.py:generic-api-key:***
+57cd1b9563bcb67a71f292d0bfc41aee2ba93b19:tests/test_backup_signature_downgrade.py:generic-api-key:***
+# ADR documentation examples: hex strings illustrating service_token and
+# SYSPASS_PASSWORD_SALT values, not real credentials.
+a0f5c3c4c21d7d709d84e7537d4f4b58f38047f7:docs/adr/0010-service-accounts-workload-identity-and-automated-credential-retrieval.md:generic-api-key:***
+a0f5c3c4c21d7d709d84e7537d4f4b58f38047f7:docs/adr/0017-configuration-and-secret-management.md:generic-api-key:***

@@ -23,4 +23,10 @@ paths = [
   '''tests/SP/.*''',
   '''tests/res/.*''',
   '''public/vendor/.*''',
+  # Type annotations and ADR documentation examples, not real secrets.
+  '''tests/test_backup_signature_downgrade\.py''',
+  '''docs/adr/0010-service-accounts-workload-identity-and-automated-credential-retrieval\.md''',
+  '''docs/adr/0017-configuration-and-secret-management\.md''',
+  # The ignore file's own comments quote prose that triggers generic-api-key.
+  '''.gitleaksignore''',
 ]
