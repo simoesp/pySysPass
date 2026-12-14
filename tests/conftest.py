@@ -378,32 +378,6 @@ def db_session():
 def encryption_service():
     return EncryptionService("test-encryption-key-32bytes!!")
 
-@_pytest.fixture(autouse=True)
-def isolated_db_base_engine(monkeypatch):
-    """Point app.db.base.SessionLocal at the test engine.
-
-    The audit middleware (app/main.py) opens sessions via
-    app.db.base.SessionLocal directly, bypassing the get_db dependency
-    override used by HTTP routes.  Without this fixture, audit events
-    written during tests go to the production-configured engine (or fail
-    with UnboundExecutionError when no bind is configured).
-    """
-    import app.db.base as db_base
-
-    monkeypatch.setattr(db_base, "engine", engine)
-    monkeypatch.setattr(db_base, "_guard_engine", engine)
-    monkeypatch.setattr(
-        db_base,
-        "SessionLocal",
-        db_base._GuardedSessionMaker(
-            autocommit=False,
-            autoflush=False,
-            bind=engine,
-            class_=db_base.GuardedSession,
-        ),
-    )
-
-
 @_pytest.fixture(scope="function")
 def test_user(db_session):
     from app.services.auth_service import get_password_hash
