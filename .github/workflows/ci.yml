@@ -297,14 +297,32 @@ jobs:
         run: python -m pytest -q -rs tests/test_mysql_account_references.py tests/test_mysql_readiness.py
       - name: Build recovery container
         run: docker build -t pysyspass-recovery:ci .
+      # Synthetic backup keyrings (encryption, signing, verification) for the
+      # mandatory-encryption rehearsal. Generated per run, never committed,
+      # and never printed to the log.
+      - name: Generate synthetic backup keyrings for CI rehearsal
+        run: |
+          python scripts/ci/generate_ci_keyrings.py /tmp/ci-keyring
+          sudo chown -R 10001:10001 /tmp/ci-keyring
+          sudo chmod -R go-rwx /tmp/ci-keyring
       - name: Rehearse database and mounted runtime recovery
         run: |
           docker volume create recovery-ci-data
+          # docker creates the volume root-owned, but the container writes
+          # /app/data as uid/gid 10001 (Dockerfile USER 10001:10001).
+          docker run --rm --user root \
+            -v recovery-ci-data:/app/data \
+            pysyspass-recovery:ci \
+            chown -R 10001:10001 /app/data
           docker run --rm --network host \
             -v recovery-ci-data:/app/data \
+            -v /tmp/ci-keyring:/app/config/keyring:ro \
             -v "$PWD/scripts:/app/scripts:ro" \
             -e DATABASE_URL -e SQLALCHEMY_SCHEMA_GUARD -e DEBUG=false \
             -e ALLOW_DISPOSABLE_RECOVERY_TEST=yes -e PYTHONPATH=/app \
+            -e BACKUP_KEYRING_PATH=/app/config/keyring/backup-keyring.json \
+            -e BACKUP_SIGNING_KEYRING=/app/config/keyring/backup-signing-keyring.json \
+            -e BACKUP_VERIFICATION_KEYRING=/app/config/keyring/backup-verification-keyring.json \
             pysyspass-recovery:ci python scripts/check-backup-recovery.py
       # The runtime image must stay non-root and free of local state/tooling.
       - name: Verify hardened backend image
