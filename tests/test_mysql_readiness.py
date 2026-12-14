@@ -31,7 +31,6 @@ def test_readiness_tracks_canonical_schema_on_mysql(storage):  # noqa: F811
             # Schema may already exist from previous runs; bootstrap if needed
             bootstrap_database(engine)
             assert asyncio.run(run_readiness_checks(engine, config=config))["ready"] is True
-
             with engine.begin() as conn:
                 conn.execute(text("DROP VIEW account_search_v"))
             assert asyncio.run(run_readiness_checks(engine, config=config))["ready"] is False
@@ -52,6 +51,13 @@ def test_readiness_tracks_canonical_schema_on_mysql(storage):  # noqa: F811
             assert empty["ready"] is False
 
             bootstrap_database(engine)
+            db_url = engine.url.render_as_string(hide_password=False)
+            os.environ["DATABASE_URL"] = db_url
+            from app.core.config import settings
+            from alembic.command import upgrade as alembic_upgrade
+            from alembic.config import Config
+            settings.DATABASE_URL = db_url
+            alembic_upgrade(Config("alembic.ini"), "head")
             assert asyncio.run(run_readiness_checks(engine, config=config))["ready"] is True
 
             with engine.begin() as conn:
