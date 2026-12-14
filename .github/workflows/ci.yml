@@ -299,8 +299,11 @@ jobs:
         run: |
           mkdir -p /tmp/ci-keyring
           KEY=$(openssl rand -hex 32)
+          # World-readable: the recovery container runs as uid 10001 and cannot
+          # read a 0400 file bind-mounted from the runner. The keyring is
+          # synthetic, random per run, and mounted read-only.
           echo '{"current": "v1", "keys": {"v1": "'$KEY'"}}' > /tmp/ci-keyring/backup-keyring.json
-          chmod 0400 /tmp/ci-keyring/backup-keyring.json
+          chmod 0444 /tmp/ci-keyring/backup-keyring.json
       - name: Rehearse database and mounted runtime recovery
         run: |
           docker volume create recovery-ci-data
