@@ -24,6 +24,13 @@ paths = [
   '''docs/.*''',
   # Test files with fake/sample passwords, not real credentials:
   '''scripts/php-rollback-test\.sh''',
+  # Test fixtures / docs with sample keys and salt values, not real secrets:
+  '''tests/test_backup_signature_downgrade\.py''',
+  '''docs/adr/0010-service-accounts-workload-identity-and-automated-credential-retrieval\.md''',
+  '''docs/adr/0017-configuration-and-secret-management\.md''',
+  # The allowlist file itself matches generic-api-key on historical prose;
+  # it contains no real credentials.
+  '''\.gitleaksignore''',
   # Historical upstream sysPass PHP files (present only in early commits,
   # removed from the tree): PHP test fixtures/vendored JS, sample data only.
   '''tests/SP/.*''',
