@@ -170,7 +170,7 @@ def seal_bytes(plaintext: bytes, key: bytes) -> tuple[bytes, bytes, bytes]:
 
 
 def open_bytes(ciphertext: bytes, nonce: bytes, tag: bytes, key: bytes) -> bytes:
-    """AES-256-GCM open. Raises BackupDecryptionFailed on tag mismatch."""
+    """AES-256-GCM open. Raises BackupDecryptionFailedError on tag mismatch."""
     aesgcm = AESGCM(key)
     try:
         return aesgcm.decrypt(nonce, ciphertext + tag, None)
@@ -234,26 +234,26 @@ def _load_signing_keyring(path: str, *, key_id: Optional[str] = None) -> tuple[s
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise BackupKeyUnreadable(f"Signing keyring {path} is unreadable: {exc}") from exc
-    
+        raise BackupKeyUnreadableError(f"Signing keyring {path} is unreadable: {exc}") from exc
+
     keys = data.get("keys")
     if not isinstance(keys, dict) or not keys:
-        raise BackupKeyUnreadable(f"Signing keyring {path} has no 'keys' map")
-    
+        raise BackupKeyUnreadableError(f"Signing keyring {path} has no 'keys' map")
+
     target_id = key_id or data.get("current")
     if not isinstance(target_id, str) or target_id not in keys:
-        raise BackupKeyMissing(f"Signing key {target_id!r} not found in keyring {path}")
-    
+        raise BackupKeyMissingError(f"Signing key {target_id!r} not found in keyring {path}")
+
     key_data = keys[target_id]
     if not isinstance(key_data, dict) or "private" not in key_data:
-        raise BackupKeyUnreadable(f"Signing key {target_id!r} missing 'private' field")
-    
+        raise BackupKeyUnreadableError(f"Signing key {target_id!r} missing 'private' field")
+
     try:
         private_bytes = base64.b64decode(key_data["private"])
         private_key = Ed25519PrivateKey.from_private_bytes(private_bytes)
     except (ValueError, Exception) as exc:
-        raise BackupKeyUnreadable(f"Signing key {target_id!r} is not valid Ed25519 private key: {exc}") from exc
-    
+        raise BackupKeyUnreadableError(f"Signing key {target_id!r} is not valid Ed25519 private key: {exc}") from exc
+
     return target_id, private_key
 
 
@@ -263,12 +263,12 @@ def _load_verification_keyring(path: str) -> dict[str, Ed25519PublicKey]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise BackupKeyUnreadable(f"Verification keyring {path} is unreadable: {exc}") from exc
-    
+        raise BackupKeyUnreadableError(f"Verification keyring {path} is unreadable: {exc}") from exc
+
     keys = data.get("keys")
     if not isinstance(keys, dict) or not keys:
-        raise BackupKeyUnreadable(f"Verification keyring {path} has no 'keys' map")
-    
+        raise BackupKeyUnreadableError(f"Verification keyring {path} has no 'keys' map")
+
     public_keys = {}
     for key_id, key_data in keys.items():
         if not isinstance(key_data, dict) or "public" not in key_data:
@@ -278,10 +278,10 @@ def _load_verification_keyring(path: str) -> dict[str, Ed25519PublicKey]:
             public_keys[key_id] = Ed25519PublicKey.from_public_bytes(public_bytes)
         except (ValueError, Exception):
             continue
-    
+
     if not public_keys:
-        raise BackupKeyUnreadable(f"Verification keyring {path} has no valid public keys")
-    
+        raise BackupKeyUnreadableError(f"Verification keyring {path} has no valid public keys")
+
     return public_keys
 
 
@@ -328,10 +328,10 @@ def verify_archive_before_extract(
             if MANIFEST_NAME not in archive.namelist():
                 # Legacy archive - no manifest, no HMAC, no signature
                 return True
-            
+
             manifest = json.loads(archive.read(MANIFEST_NAME).decode("utf-8"))
             encrypted = manifest.get("encrypted", False)
-            
+
             # 1. Verify HMAC if encrypted backup
             if encrypted:
                 hmac_b64 = manifest.get("hmac")
@@ -341,63 +341,63 @@ def verify_archive_before_extract(
                     expected_hmac = base64.b64decode(hmac_b64)
                 except Exception as exc:
                     raise RuntimeError(f"Backup manifest HMAC is not valid base64: {exc}") from exc
-                
+
                 ciphertexts = _collect_encrypted_member_ciphertexts(archive_path)
-                
+
                 # Load the HMAC key using the key_id from the manifest (same key used for encryption)
                 key_id = manifest.get("key_id")
                 if not key_id:
                     raise RuntimeError("Backup manifest missing key_id for HMAC verification")
                 hmac_key = key_for_id(key_id, encryption_keyring)
-                
+
                 if not verify_hmac_sha256(ciphertexts, hmac_key, expected_hmac):
                     raise RuntimeError("Backup HMAC verification failed: archive tampered or corrupted")
-            
+
             # 2. Verify signature if required, or optionally if verification keyring provided
             sig_required = require_signature or os.environ.get(REQUIRE_SIGNATURE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
             verify_kr_path = verification_keyring or os.environ.get(VERIFICATION_KEYRING_ENV)
-            
+
             signature_b64 = manifest.get("signature")
             has_signature = signature_b64 is not None
-            
+
             if sig_required:
                 # Signature is required: must be present and valid
                 if not has_signature:
                     raise RuntimeError("Backup manifest missing signature (authenticity verification failed)")
                 if not verify_kr_path:
                     raise RuntimeError("Signature verification required but no verification keyring provided")
-                
+
                 try:
                     signature = base64.b64decode(signature_b64)
                 except Exception as exc:
                     raise RuntimeError(f"Backup manifest signature is not valid base64: {exc}") from exc
-                
+
                 pub_keys = load_verification_keyring(verify_kr_path)
                 key_id = manifest.get("signing_key_id")
                 if not key_id or key_id not in pub_keys:
                     raise RuntimeError(f"Backup signing key '{key_id}' not found in verification keyring")
-                
+
                 if not verify_manifest_signature(manifest, pub_keys[key_id], signature):
                     raise RuntimeError("Backup signature verification failed: manifest tampered or wrong key")
-            
+
             elif verify_kr_path and has_signature:
                 # Signature is optional but verification keyring provided and signature present: verify it
                 try:
                     signature = base64.b64decode(signature_b64)
                 except Exception as exc:
                     raise RuntimeError(f"Backup manifest signature is not valid base64: {exc}") from exc
-                
+
                 pub_keys = load_verification_keyring(verify_kr_path)
                 key_id = manifest.get("signing_key_id")
                 if not key_id or key_id not in pub_keys:
                     raise RuntimeError(f"Backup signing key '{key_id}' not found in verification keyring")
-                
+
                 if not verify_manifest_signature(manifest, pub_keys[key_id], signature):
                     raise RuntimeError("Backup signature verification failed: manifest tampered or wrong key")
             # else: no signature required, no verification keyring, or no signature present - skip verification
-            
+
             return True
-            
+
     except (OSError, ValueError, zipfile.BadZipFile, KeyError) as exc:
         if isinstance(exc, zipfile.BadZipFile):
             raise RuntimeError(f"Backup archive verification failed: BadZipFile - {exc}") from exc
@@ -419,8 +419,8 @@ def load_signing_keyring(path: str, *, key_id: Optional[str] = None) -> tuple[st
         Tuple of (key_id, Ed25519PrivateKey)
     
     Raises:
-        BackupKeyUnreadable: If keyring cannot be read or parsed
-        BackupKeyMissing: If specified key_id not found
+        BackupKeyUnreadableError: If keyring cannot be read or parsed
+        BackupKeyMissingError: If specified key_id not found
     """
     return _load_signing_keyring(path, key_id=key_id)
 
@@ -438,6 +438,6 @@ def load_verification_keyring(path: str) -> dict[str, Ed25519PublicKey]:
         Dict mapping key_id to Ed25519PublicKey
     
     Raises:
-        BackupKeyUnreadable: If keyring cannot be read or has no valid public keys
+        BackupKeyUnreadableError: If keyring cannot be read or has no valid public keys
     """
     return _load_verification_keyring(path)

@@ -532,13 +532,13 @@ def rotate_service_vault_master_key(new_key_id: str) -> dict:
     Returns info about the rotation.
     """
     from app.core.service_vault_keyring import rotate_master_key
-    
+
     # Add new master key version
     rotate_result = rotate_master_key(new_key_id)
-    
+
     # Rewrap all service DEKs with the new master key
     rewrap_result = rewrap_all_service_deks(new_key_id)
-    
+
     return {
         "master_key_rotation": rotate_result,
         "dek_rewrap": rewrap_result,
@@ -554,7 +554,7 @@ def rotate_service_context_key(service_id: str) -> dict:
     Returns info about the rotation.
     """
     from app.core.service_vault_keyring import rotate_service_dek
-    
+
     return rotate_service_dek(service_id)
 
 
