@@ -23,9 +23,11 @@ PYTHON_EXTENSION_TABLES = {
     "audit_archives",
     "audit_events",
     "audit_retention_policies",
+    "emergency_credentials",
     "service_accounts",
     "service_auth_tokens",
     "service_vault_contexts",
+    "service_vault_grants",
 }
 
 

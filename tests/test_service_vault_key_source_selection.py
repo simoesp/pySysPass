@@ -47,15 +47,18 @@ def _isolated_key_source_state(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "SERVICE_VAULT_KEY_SOURCE", None)
     kr._keyring_path_cache = None
     kr._keyring_cache = None
+    kr._keyring_store = None
     yield tmp_path
     kr._keyring_path_cache = None
     kr._keyring_cache = None
+    kr._keyring_store = None
 
 
 def _write_keyring(path: Path, *, current: str = "v1", keys: dict | None = None) -> Path:
     keys = keys if keys is not None else {"v1": {"key": KEYRING_KEY_HEX, "created_at": "2026-11-29T00:00:00+00:00"}}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
+        "_version": 1,
         "current": current,
         "keys": keys,
         "service_deks": {},

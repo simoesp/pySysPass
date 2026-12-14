@@ -72,6 +72,11 @@ class BackupKeyUnreadableError(BackupCryptoError):
     """The key file exists but cannot be parsed or is insufficiently protected."""
 
 
+# Aliases for code/tests that predate the Error suffix rename
+BackupKeyMissing = BackupKeyMissingError
+BackupKeyUnreadable = BackupKeyUnreadableError
+
+
 class BackupDecryptionFailedError(BackupCryptoError):
     """Authentication tag mismatch: wrong key or tampered/corrupted backup."""
 

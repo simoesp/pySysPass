@@ -350,7 +350,7 @@ def keyring_current_master() -> Optional[tuple[str, bytes]]:
     """
     try:
         return _current_master_key_impl()
-    except ServiceVaultKeyringError:
+    except (ServiceVaultKeyringError, KeyringStoreError):
         return None
 
 

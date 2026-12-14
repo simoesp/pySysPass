@@ -32,7 +32,8 @@ def test_initial_migration_uses_the_canonical_php_schema_loader():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
     }
 
-    assert "_load_schema_statements" in called_functions
+    assert "_schema_table_names" in called_functions
+    assert "_load_schema_statements" not in called_functions
     assert "create_table" not in called_operations
 
 

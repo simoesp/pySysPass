@@ -772,7 +772,7 @@ class TestDatabaseBidirectionalCompatibility:
                     if php_sig != orm_sig:
                         mismatches.append(f"{table_name}.{column_name}: PHP={php_sig} Python={orm_sig}")
 
-        baseline_path = BASELINE_DIR / "types.txt"
+        baseline_path = baseline_dir / "types.txt"
         expected = [line for line in baseline_path.read_text().splitlines() if line]
         # Only check that we don't have unexpected mismatches beyond the baseline
         unexpected = set(mismatches) - set(expected)
