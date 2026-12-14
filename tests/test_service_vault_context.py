@@ -49,11 +49,11 @@ def master_password():
 def test_user(db_session, master_password, service_vault_key, isolated_session_store):
     """Create a test user with master password stored."""
     from app.services.auth_service import get_password_hash, store_user_master_pass
-    
+
     hashed = get_password_hash("testpassword")
     if isinstance(hashed, str):
         hashed = hashed.encode("utf-8")
-    
+
     user = User(
         id=2,
         name="Test User",
@@ -69,20 +69,20 @@ def test_user(db_session, master_password, service_vault_key, isolated_session_s
     )
     db_session.add(user)
     db_session.flush()
-    
+
     # Store master password for the user
     store_user_master_pass(user, "testpassword", master_password)
-    
+
     # Set master password hash in Config
     from app.services.auth_service import hash_master_key
     db_session.add(Config(parameter="masterPwd", value=hash_master_key(master_password)))
     db_session.commit()
     db_session.refresh(user)
-    
+
     # Create bootstrap artifact so service vault contexts can be provisioned
     from app.core.service_vault_key import seal_master_artifact
     seal_master_artifact(master_password)
-    
+
     return user
 
 
@@ -113,21 +113,21 @@ class TestServiceVaultContextCreation:
     ):
         """Creating a service account provisions an encrypted vault context."""
         from app.services.service_account_service import ServiceAccountService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         # Verify service account created
         assert result["service_id"] is not None
         assert result["service_token"] is not None
         assert len(result["service_token"]) == 64  # 64-char hex
-        
+
         # Verify vault context exists in database
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         assert context is not None
         assert context.service_id == result["service_id"]
         assert context.context_id is not None
@@ -137,7 +137,7 @@ class TestServiceVaultContextCreation:
         assert context.created_at is not None
         assert context.expires_at is not None
         assert context.revoked is False
-        
+
         # Verify absolute lifetime (8 hours default)
         expected_expiry = context.created_at + timedelta(hours=8)
         assert abs((context.expires_at - expected_expiry).total_seconds()) < 10
@@ -148,22 +148,22 @@ class TestServiceVaultContextCreation:
         """Vault context is encrypted with SERVICE_VAULT_KEY, not master password."""
         from app.services.service_account_service import ServiceAccountService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         # Should be decryptable with SERVICE_VAULT_KEY
         decrypted = decrypt_service_vault_context(
             context.encrypted_context,
             context.encrypted_with_key,
             service_vault_key
         )
-        
+
         assert decrypted is not None
         assert "master_password" in decrypted
         assert "service_key" in decrypted
@@ -177,15 +177,15 @@ class TestServiceVaultContextCreation:
         """Vault context cannot be decrypted with master password (no exposure)."""
         from app.services.service_account_service import ServiceAccountService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         # Should NOT be decryptable with master password
         with pytest.raises(Exception):
             decrypt_service_vault_context(
@@ -200,21 +200,21 @@ class TestServiceVaultContextCreation:
         """Vault context contains encrypted master password and service-specific key."""
         from app.services.service_account_service import ServiceAccountService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         decrypted = decrypt_service_vault_context(
             context.encrypted_context,
             context.encrypted_with_key,
             service_vault_key
         )
-        
+
         assert decrypted["master_password"] == "test-master-password-123"
         assert "service_key" in decrypted
         assert len(decrypted["service_key"]) > 0
@@ -226,16 +226,16 @@ class TestServiceVaultContextCreation:
         """Each service gets its own independent vault context."""
         from app.services.service_account_service import ServiceAccountService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
-        
+
         # Create two service accounts
         data1 = {**service_account_data, "service_name": "service-1"}
         data2 = {**service_account_data, "service_name": "service-2"}
-        
+
         result1 = svc.create_service_account(**data1)
         result2 = svc.create_service_account(**data2)
-        
+
         from app.models.account import ServiceVaultContext
         context1 = db_session.query(ServiceVaultContext).filter_by(
             service_id=result1["service_id"]
@@ -243,11 +243,11 @@ class TestServiceVaultContextCreation:
         context2 = db_session.query(ServiceVaultContext).filter_by(
             service_id=result2["service_id"]
         ).first()
-        
+
         assert context1.service_id != context2.service_id
         assert context1.context_id != context2.context_id
         assert context1.encrypted_context != context2.encrypted_context
-        
+
         # Decrypt both and verify they have different service keys
         decrypted1 = decrypt_service_vault_context(
             context1.encrypted_context, context1.encrypted_with_key, service_vault_key
@@ -255,7 +255,7 @@ class TestServiceVaultContextCreation:
         decrypted2 = decrypt_service_vault_context(
             context2.encrypted_context, context2.encrypted_with_key, service_vault_key
         )
-        
+
         assert decrypted1["service_key"] != decrypted2["service_key"]
 
 
@@ -271,15 +271,15 @@ class TestServiceVaultContextLifetime:
     ):
         """Default absolute lifetime is 8 hours."""
         from app.services.service_account_service import ServiceAccountService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         expected_expiry = context.created_at + timedelta(hours=8)
         assert abs((context.expires_at - expected_expiry).total_seconds()) < 10
 
@@ -288,16 +288,16 @@ class TestServiceVaultContextLifetime:
     ):
         """Absolute lifetime is configurable per service."""
         from app.services.service_account_service import ServiceAccountService
-        
+
         svc = ServiceAccountService(db_session)
         data = {**service_account_data, "context_lifetime_hours": 4}
         result = svc.create_service_account(**data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         expected_expiry = context.created_at + timedelta(hours=4)
         assert abs((context.expires_at - expected_expiry).total_seconds()) < 10
 
@@ -307,19 +307,19 @@ class TestServiceVaultContextLifetime:
         """Default inactivity timeout is 4 hours."""
         from app.services.service_account_service import ServiceAccountService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         decrypted = decrypt_service_vault_context(
             context.encrypted_context, context.encrypted_with_key, service_vault_key
         )
-        
+
         # Inactivity timeout should be stored in context
         assert "inactivity_timeout_hours" in decrypted
         assert decrypted["inactivity_timeout_hours"] == 4
@@ -331,18 +331,18 @@ class TestServiceVaultContextLifetime:
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         # Fast-forward time past absolute expiry
         monkeypatch.setattr("time.time", lambda: time.time() + 9 * 3600)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
         with pytest.raises(Exception, match="expired|invalid"):
             vault_svc.get_valid_context(result["service_id"])
@@ -354,18 +354,18 @@ class TestServiceVaultContextLifetime:
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         # Fast-forward time past inactivity timeout but within absolute lifetime
         monkeypatch.setattr("time.time", lambda: time.time() + 5 * 3600)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
         with pytest.raises(Exception, match="inactive|expired|invalid"):
             vault_svc.get_valid_context(result["service_id"])
@@ -376,13 +376,13 @@ class TestServiceVaultContextLifetime:
         """Context is valid within both absolute and inactivity lifetime."""
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
         context = vault_svc.get_valid_context(result["service_id"])
-        
+
         assert context is not None
         assert context.service_id == result["service_id"]
         assert context.revoked is False
@@ -401,20 +401,20 @@ class TestServiceVaultContextRenewal:
         """Context is automatically renewed on valid request within lifetime."""
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # Get context (simulates a request)
         context1 = vault_svc.get_valid_context(result["service_id"])
         original_last_used = context1.last_used_at
-        
+
         # Wait a moment and get again
         time.sleep(0.1)
         context2 = vault_svc.get_valid_context(result["service_id"])
-        
+
         # last_used_at should be updated
         assert context2.last_used_at > original_last_used
         # But expiry should not change (absolute lifetime unchanged)
@@ -426,18 +426,18 @@ class TestServiceVaultContextRenewal:
         """Renewal updates last_used_at but not expires_at."""
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         context1 = vault_svc.get_valid_context(result["service_id"])
         original_expiry = context1.expires_at
-        
+
         time.sleep(0.1)
         context2 = vault_svc.get_valid_context(result["service_id"])
-        
+
         assert context2.expires_at == original_expiry
 
     def test_no_renewal_after_absolute_expiry(
@@ -446,18 +446,18 @@ class TestServiceVaultContextRenewal:
         """No renewal occurs after absolute expiry."""
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # Fast-forward past absolute expiry
         monkeypatch.setattr("time.time", lambda: time.time() + 9 * 3600)
-        
+
         with pytest.raises(Exception, match="expired|invalid"):
             vault_svc.get_valid_context(result["service_id"])
-        
+
         # Context should still be expired even if we try again
         with pytest.raises(Exception, match="expired|invalid"):
             vault_svc.get_valid_context(result["service_id"])
@@ -469,24 +469,24 @@ class TestServiceVaultContextRenewal:
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.models.audit import AuditEvent, AuditEventType
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # First request
         vault_svc.get_valid_context(result["service_id"])
-        
+
         # Second request (renewal)
         vault_svc.get_valid_context(result["service_id"])
-        
+
         # Check audit log
         renewal_logs = db_session.query(AuditEvent).filter(
             AuditEvent.event_type == AuditEventType.AUTH_SERVICE_TOKEN_ISSUED,
             AuditEvent.service_id == result["service_id"]
         ).all()
-        
+
         assert len(renewal_logs) >= 1
         assert renewal_logs[0].service_id == result["service_id"]
         assert renewal_logs[0].timestamp is not None
@@ -505,24 +505,24 @@ class TestServiceVaultContextRevocation:
         """Context is revoked when service token expires."""
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
-        
+
         svc = ServiceAccountService(db_session)
         data = {**service_account_data, "token_expires_hours": 1}
         result = svc.create_service_account(**data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # Token should be valid initially
         context = vault_svc.get_valid_context(result["service_id"])
         assert context is not None
-        
+
         # Fast-forward past token expiration
         monkeypatch.setattr("time.time", lambda: time.time() + 2 * 3600)
-        
+
         # Context should be revoked
         with pytest.raises(Exception, match="revoked|expired|invalid"):
             vault_svc.get_valid_context(result["service_id"])
-        
+
         # Verify revoked flag in database
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
@@ -536,23 +536,23 @@ class TestServiceVaultContextRevocation:
         """Context can be explicitly revoked by administrator."""
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # Context valid initially
         context = vault_svc.get_valid_context(result["service_id"])
         assert context is not None
-        
+
         # Explicitly revoke
         vault_svc.revoke_context(result["service_id"], revoker_id=test_user.id, reason="security")
-        
+
         # Context should now be revoked
         with pytest.raises(Exception, match="revoked"):
             vault_svc.get_valid_context(result["service_id"])
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
@@ -614,26 +614,26 @@ class TestServiceVaultContextRevocation:
         from app.services.master_password_rotation import MasterPasswordRotation
         from app.services.auth_token_service import AuthTokenService
         from app.models.account import AuthTokenMetadata
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         service_id = result["service_id"]
         service_token = result["service_token"]
-        
+
         # Rotate master password
         new_master = "new-master-password-456"
         rotation = MasterPasswordRotation(db_session)
         rotation.rotate(master_password, new_master)
-        
+
         # Service token metadata should still exist and be valid
         token_meta = db_session.query(AuthTokenMetadata).filter_by(
             service_id=service_id
         ).first()
-        
+
         assert token_meta is not None
         assert token_meta.revoked is False
-        
+
         # Token should still verify (identity unchanged)
         token_svc = AuthTokenService(db_session)
         # Note: actual token verification would use bcrypt check against hashed token
@@ -645,18 +645,18 @@ class TestServiceVaultContextRevocation:
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.models.audit import AuditEvent, AuditEventType
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
         vault_svc.revoke_context(result["service_id"], revoker_id=test_user.id, reason="security")
-        
+
         revocation_logs = db_session.query(AuditEvent).filter(
             AuditEvent.event_type == AuditEventType.AUTH_TOKEN_REVOKED,
             AuditEvent.service_id == result["service_id"]
         ).all()
-        
+
         assert len(revocation_logs) >= 1
         assert revocation_logs[0].actor_id == test_user.id
         assert revocation_logs[0].error_message == "security"
@@ -676,23 +676,23 @@ class TestIndependenceFromMasterPasswordRotation:
         from app.services.service_account_service import ServiceAccountService
         from app.services.master_password_rotation import MasterPasswordRotation
         from app.models.account import AuthTokenMetadata
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         service_id = result["service_id"]
         service_token = result["service_token"]
-        
+
         # Rotate master password
         new_master = "new-master-password-456"
         rotation = MasterPasswordRotation(db_session)
         rotation.rotate(master_password, new_master)
-        
+
         # Token metadata should still exist
         token_meta = db_session.query(AuthTokenMetadata).filter_by(
             service_id=service_id
         ).first()
-        
+
         assert token_meta is not None
         assert token_meta.revoked is False
         assert token_meta.service_id == service_id
@@ -705,31 +705,31 @@ class TestIndependenceFromMasterPasswordRotation:
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.services.master_password_rotation import MasterPasswordRotation
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         service_id = result["service_id"]
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # Get original context
         context1 = vault_svc.get_valid_context(service_id)
         original_context_id = context1.context_id
         original_encrypted = context1.encrypted_context
-        
+
         # Rotate master password
         new_master = "new-master-password-456"
         rotation = MasterPasswordRotation(db_session)
         rotation.rotate(master_password, new_master)
-        
+
         # Next request should create new context
         context2 = vault_svc.get_valid_context(service_id)
-        
+
         assert context2.context_id != original_context_id
         assert context2.encrypted_context != original_encrypted
         assert context2.revoked is False
-        
+
         # New context should decrypt with new master password
         decrypted = decrypt_service_vault_context(
             context2.encrypted_context, context2.encrypted_with_key, service_vault_key
@@ -744,27 +744,27 @@ class TestIndependenceFromMasterPasswordRotation:
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.services.master_password_rotation import MasterPasswordRotation
         from app.models.account import ServiceVaultContext
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         service_id = result["service_id"]
-        
+
         vault_svc = ServiceVaultContextService(db_session)
         context1 = vault_svc.get_valid_context(service_id)
         original_context_id = context1.context_id
-        
+
         # Rotate master password
         new_master = "new-master-password-456"
         rotation = MasterPasswordRotation(db_session)
         rotation.rotate(master_password, new_master)
-        
+
         # Old context should be marked revoked
         old_context = db_session.query(ServiceVaultContext).filter_by(
             context_id=original_context_id
         ).first()
         assert old_context.revoked is True
-        
+
         # New context should have different ID
         context2 = vault_svc.get_valid_context(service_id)
         assert context2.context_id != original_context_id
@@ -777,24 +777,24 @@ class TestIndependenceFromMasterPasswordRotation:
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.services.master_password_rotation import MasterPasswordRotation
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         service_id = result["service_id"]
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # Rotate master password
         new_master = "new-master-password-456"
         rotation = MasterPasswordRotation(db_session)
         rotation.rotate(master_password, new_master)
-        
+
         # Get new context
         context = vault_svc.get_valid_context(service_id)
-        
+
         # Fast-forward 5 hours (past 4-hour inactivity)
         monkeypatch.setattr("time.time", lambda: time.time() + 5 * 3600)
-        
+
         # Should be expired due to inactivity
         with pytest.raises(Exception, match="inactive|expired"):
             vault_svc.get_valid_context(service_id)
@@ -813,18 +813,18 @@ class TestServiceVaultContextEncryption:
         """Context encrypted with SERVICE_VAULT_KEY from environment."""
         from app.services.service_account_service import ServiceAccountService
         from app.core.service_vault_crypto import decrypt_service_vault_context, SERVICE_VAULT_KEY_INFO
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         # Verify encryption key identifier matches SERVICE_VAULT_KEY
         assert context.encrypted_with_key == SERVICE_VAULT_KEY_INFO
-        
+
         # Should decrypt with the key
         decrypted = decrypt_service_vault_context(
             context.encrypted_context, context.encrypted_with_key, service_vault_key
@@ -836,19 +836,19 @@ class TestServiceVaultContextEncryption:
     ):
         """SERVICE_VAULT_KEY is never stored in database."""
         from app.services.service_account_service import ServiceAccountService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext, Config
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         # encrypted_with_key should be a key identifier, not the actual key
         assert context.encrypted_with_key != service_vault_key.encode()
         assert len(context.encrypted_with_key) < len(service_vault_key)
-        
+
         # Config should not contain service vault key in plaintext
         config_rows = db_session.query(Config).all()
         for row in config_rows:
@@ -860,15 +860,15 @@ class TestServiceVaultContextEncryption:
     ):
         """Domain separation: same key, different service_id produces different ciphertext."""
         from app.services.service_account_service import ServiceAccountService
-        
+
         svc = ServiceAccountService(db_session)
-        
+
         data1 = {**service_account_data, "service_name": "service-a"}
         data2 = {**service_account_data, "service_name": "service-b"}
-        
+
         result1 = svc.create_service_account(**data1)
         result2 = svc.create_service_account(**data2)
-        
+
         from app.models.account import ServiceVaultContext
         context1 = db_session.query(ServiceVaultContext).filter_by(
             service_id=result1["service_id"]
@@ -876,7 +876,7 @@ class TestServiceVaultContextEncryption:
         context2 = db_session.query(ServiceVaultContext).filter_by(
             service_id=result2["service_id"]
         ).first()
-        
+
         # Same encryption key but different service_id should produce different ciphertext
         assert context1.encrypted_context != context2.encrypted_context
         assert context1.encrypted_with_key == context2.encrypted_with_key
@@ -887,19 +887,19 @@ class TestServiceVaultContextEncryption:
         """Encryption uses AEAD (authenticated encryption) - tampering detected."""
         from app.services.service_account_service import ServiceAccountService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         # Tamper with ciphertext
         tampered = bytearray(context.encrypted_context)
         tampered[0] ^= 0xFF
-        
+
         with pytest.raises(Exception, match="authentication|integrity|decrypt"):
             decrypt_service_vault_context(
                 bytes(tampered), context.encrypted_with_key, service_vault_key
@@ -919,15 +919,15 @@ class TestServiceVaultContextAuditTrail:
         """Context provisioning creates audit log entry."""
         from app.services.service_account_service import ServiceAccountService
         from app.models.audit import AuditEvent, AuditEventType
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         provision_logs = db_session.query(AuditEvent).filter(
             AuditEvent.event_type == AuditEventType.AUTH_SERVICE_CREATED,
             AuditEvent.service_id == result["service_id"]
         ).all()
-        
+
         assert len(provision_logs) >= 1
         log = provision_logs[0]
         assert log.service_id == result["service_id"]
@@ -941,19 +941,19 @@ class TestServiceVaultContextAuditTrail:
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.models.audit import AuditEvent, AuditEventType
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
         vault_svc.get_valid_context(result["service_id"])  # First access
         vault_svc.get_valid_context(result["service_id"])  # Renewal
-        
+
         renewal_logs = db_session.query(AuditEvent).filter(
             AuditEvent.event_type == AuditEventType.AUTH_SERVICE_TOKEN_ISSUED,
             AuditEvent.service_id == result["service_id"]
         ).all()
-        
+
         assert len(renewal_logs) >= 1
         log = renewal_logs[0]
         assert log.service_id == result["service_id"]
@@ -967,10 +967,10 @@ class TestServiceVaultContextAuditTrail:
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.models.audit import AuditEvent, AuditEventType
         from app.models.account import Account
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         # Create a test account
         account = Account(
             name="Test Account",
@@ -984,18 +984,18 @@ class TestServiceVaultContextAuditTrail:
         )
         db_session.add(account)
         db_session.commit()
-        
+
         vault_svc = ServiceVaultContextService(db_session)
         vault_svc.get_valid_context(result["service_id"])
-        
+
         # Simulate credential retrieval
         # This would be tested via API integration test
-        
+
         retrieval_logs = db_session.query(AuditEvent).filter(
             AuditEvent.event_type == AuditEventType.OP_CREDENTIAL_RETRIEVED,
             AuditEvent.service_id == result["service_id"]
         ).all()
-        
+
         # At minimum, the context access should be logged
         assert len(retrieval_logs) >= 0  # May be 0 if not implemented via API yet
 
@@ -1012,11 +1012,11 @@ class TestServiceVaultContextFailSecure:
         monkeypatch.delenv("SERVICE_VAULT_KEY", raising=False)
         from app.core.config import settings
         settings.SERVICE_VAULT_KEY = None
-        
+
         from app.services.service_account_service import ServiceAccountService
-        
+
         svc = ServiceAccountService(db_session)
-        
+
         with pytest.raises(Exception, match="SERVICE_VAULT_KEY|not configured|missing"):
             svc.create_service_account(**service_account_data)
 
@@ -1025,11 +1025,11 @@ class TestServiceVaultContextFailSecure:
         monkeypatch.setenv("SERVICE_VAULT_KEY", "too-short")
         from app.core.config import settings
         settings.SERVICE_VAULT_KEY = "too-short"
-        
+
         from app.services.service_account_service import ServiceAccountService
-        
+
         svc = ServiceAccountService(db_session)
-        
+
         with pytest.raises(Exception, match="32|length|invalid"):
             svc.create_service_account(**service_account_data)
 
@@ -1040,19 +1040,19 @@ class TestServiceVaultContextFailSecure:
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.models.account import AuthTokenMetadata
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         # Disable service identity
         token_meta = db_session.query(AuthTokenMetadata).filter_by(
             service_id=result["service_id"]
         ).first()
         token_meta.revoked = True
         db_session.commit()
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         with pytest.raises(Exception, match="disabled|revoked|invalid"):
             vault_svc.get_valid_context(result["service_id"])
 
@@ -1062,15 +1062,15 @@ class TestServiceVaultContextFailSecure:
         """Reject request if service token lacks required scope."""
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
-        
+
         svc = ServiceAccountService(db_session)
         data = {**service_account_data, "scopes": ["read"]}  # No write scope
         result = svc.create_service_account(**data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
         context = vault_svc.get_valid_context(result["service_id"])
         assert context is not None
-        
+
         # Attempting write operation should fail at authorization layer
         # This would be tested via API integration
 
@@ -1080,15 +1080,15 @@ class TestServiceVaultContextFailSecure:
         """Reject request on cryptographic verification failure."""
         from app.services.service_account_service import ServiceAccountService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         # Wrong key should fail
         with pytest.raises(Exception):
             decrypt_service_vault_context(
@@ -1101,26 +1101,26 @@ class TestServiceVaultContextFailSecure:
         """No fallback to unrestricted access on any error."""
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # Any error condition should result in rejection, not fallback
         # This is a design principle test - verify no "allow all" fallback exists
         # by checking that all error paths raise exceptions
-        
+
         # Test various error conditions all raise
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         # Revoke and verify rejection
         context.revoked = True
         db_session.commit()
-        
+
         with pytest.raises(Exception):
             vault_svc.get_valid_context(result["service_id"])
 
@@ -1198,22 +1198,22 @@ class TestServiceVaultContextWithMasterPasswordRotation:
         from app.services.service_account_service import ServiceAccountService
         from app.services.master_password_rotation import MasterPasswordRotation
         from app.models.account import AuthTokenMetadata
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         service_id = result["service_id"]
-        
+
         # Rotate master password
         new_master = "new-master-password-456"
         rotation = MasterPasswordRotation(db_session)
         rotation.rotate(master_password, new_master)
-        
+
         # Token metadata should still be valid
         token_meta = db_session.query(AuthTokenMetadata).filter_by(
             service_id=service_id
         ).first()
-        
+
         assert token_meta is not None
         assert token_meta.revoked is False
         assert token_meta.service_id == service_id
@@ -1226,25 +1226,25 @@ class TestServiceVaultContextWithMasterPasswordRotation:
         from app.services.service_vault_context_service import ServiceVaultContextService
         from app.services.master_password_rotation import MasterPasswordRotation
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         service_id = result["service_id"]
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # Rotate master password
         new_master = "new-master-password-456"
         rotation = MasterPasswordRotation(db_session)
         rotation.rotate(master_password, new_master)
-        
+
         # Get new context
         context = vault_svc.get_valid_context(service_id)
-        
+
         decrypted = decrypt_service_vault_context(
             context.encrypted_context, context.encrypted_with_key, service_vault_key
         )
-        
+
         assert decrypted["master_password"] == new_master
 
 
@@ -1260,16 +1260,16 @@ class TestServiceVaultContextConfiguration:
     ):
         """Custom absolute lifetime is respected."""
         from app.services.service_account_service import ServiceAccountService
-        
+
         svc = ServiceAccountService(db_session)
         data = {**service_account_data, "context_lifetime_hours": 12}
         result = svc.create_service_account(**data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         expected = context.created_at + timedelta(hours=12)
         assert abs((context.expires_at - expected).total_seconds()) < 10
 
@@ -1279,20 +1279,20 @@ class TestServiceVaultContextConfiguration:
         """Custom inactivity timeout is respected."""
         from app.services.service_account_service import ServiceAccountService
         from app.core.service_vault_crypto import decrypt_service_vault_context
-        
+
         svc = ServiceAccountService(db_session)
         data = {**service_account_data, "inactivity_timeout_hours": 2}
         result = svc.create_service_account(**data)
-        
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
-        
+
         decrypted = decrypt_service_vault_context(
             context.encrypted_context, context.encrypted_with_key, service_vault_key
         )
-        
+
         assert decrypted["inactivity_timeout_hours"] == 2
 
     def test_zero_lifetime_not_allowed(
@@ -1300,10 +1300,10 @@ class TestServiceVaultContextConfiguration:
     ):
         """Zero or negative lifetime is rejected."""
         from app.services.service_account_service import ServiceAccountService
-        
+
         svc = ServiceAccountService(db_session)
         data = {**service_account_data, "context_lifetime_hours": 0}
-        
+
         with pytest.raises(Exception, match="lifetime|positive|greater"):
             svc.create_service_account(**data)
 
@@ -1313,17 +1313,17 @@ class TestServiceVaultContextConfiguration:
         """Concurrent requests for same service return same context (within lifetime)."""
         from app.services.service_account_service import ServiceAccountService
         from app.services.service_vault_context_service import ServiceVaultContextService
-        
+
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
-        
+
         vault_svc = ServiceVaultContextService(db_session)
-        
+
         # Simulate concurrent requests
         context1 = vault_svc.get_valid_context(result["service_id"])
         context2 = vault_svc.get_valid_context(result["service_id"])
         context3 = vault_svc.get_valid_context(result["service_id"])
-        
+
         # All should return the same context ID
         assert context1.context_id == context2.context_id == context3.context_id
 

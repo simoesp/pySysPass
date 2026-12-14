@@ -63,11 +63,11 @@ class ServiceVaultKeyringError(RuntimeError):
     """Base error for service vault keyring failures."""
 
 
-class ServiceVaultKeyMissing(ServiceVaultKeyringError):
+class ServiceVaultKeyMissingError(ServiceVaultKeyringError):
     """No usable service vault key is configured."""
 
 
-class ServiceVaultKeyUnreadable(ServiceVaultKeyringError):
+class ServiceVaultKeyUnreadableError(ServiceVaultKeyringError):
     """The keyring file exists but cannot be parsed or is insufficiently protected."""
 
 
@@ -127,7 +127,7 @@ def _check_keyring_permissions(path: Path) -> None:
         return
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {path} is readable/writable by group or others "
             f"(mode {mode:04o}); ADR-0010 requires 0400"
         )
@@ -139,14 +139,14 @@ def _load_keyring(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {path} is unreadable: {exc}"
         ) from exc
 
     keys = data.get("keys") if isinstance(data, dict) else None
     if not isinstance(keys, dict) or not keys:
         expected = '{"current": "<id>", "keys": {"<id>": {"key": "<64 hex>"}}}'
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {path} has no 'keys' map "
             f"(expected {expected})"
         )
@@ -169,26 +169,26 @@ def _save_keyring(path: Path, data: dict) -> None:
 def _decode_key(key_id: str, key_data: dict, *, path: Path) -> bytes:
     """Decode a key from the keyring."""
     if not _KEY_ID_PATTERN.match(key_id):
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {path} has an invalid key id {key_id!r}"
         )
     if not isinstance(key_data, dict) or "key" not in key_data:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault key {key_id!r} in {path} missing 'key' field"
         )
     raw = key_data["key"]
     if not isinstance(raw, str) or len(raw) != 64:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault key {key_id!r} in {path} must be 32 bytes (64 hex characters)"
         )
     try:
         key = bytes.fromhex(raw)
     except ValueError as exc:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault key {key_id!r} in {path} is not valid hex"
         ) from exc
     if len(key) != _KEY_LENGTH:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault key {key_id!r} in {path} must be exactly {_KEY_LENGTH} bytes"
         )
     return key
@@ -202,7 +202,7 @@ def _get_keyring() -> dict:
             return _keyring_cache
         path = _keyring_path()
         if not path.is_file():
-            raise ServiceVaultKeyMissing(
+            raise ServiceVaultKeyMissingError(
                 "No service vault keyring configured: set "
                 f"{KEYRING_ENV} to a keyring file (checked {', '.join(str(p) for p in DEFAULT_KEYRING_PATHS)})"
             )
@@ -253,7 +253,7 @@ def _current_master_key_impl() -> tuple[str, bytes]:
     data = _get_keyring()
     key_id = data.get("current")
     if not isinstance(key_id, str) or key_id not in data["keys"]:
-        raise ServiceVaultKeyUnreadable(
+        raise ServiceVaultKeyUnreadableError(
             f"Service vault keyring {_keyring_path()} 'current' id is missing or not present in 'keys'"
         )
     return key_id, _decode_key(key_id, data["keys"][key_id], path=_keyring_path())
@@ -263,7 +263,7 @@ def _master_key_for_id_impl(key_id: str) -> bytes:
     data = _get_keyring()
     keys = data["keys"]
     if key_id not in keys:
-        raise ServiceVaultKeyMissing(
+        raise ServiceVaultKeyMissingError(
             f"Service vault master key {key_id!r} is not in keyring {_keyring_path()}; "
             "historical contexts need their original key retained"
         )
@@ -328,12 +328,12 @@ def init_keyring(key_id: str = "v1", keyring_path: Optional[str] = None) -> dict
     if path.is_file():
         data = _load_keyring(path)
         if data.get("current") in data.get("keys", {}):
-            raise ServiceVaultKeyUnreadable(
+            raise ServiceVaultKeyUnreadableError(
                 f"Keyring {path} already has current key {data['current']!r}; use rotate"
             )
 
     if not _KEY_ID_PATTERN.match(key_id):
-        raise ServiceVaultKeyUnreadable(f"Invalid key id {key_id!r}")
+        raise ServiceVaultKeyUnreadableError(f"Invalid key id {key_id!r}")
 
     # Check for SERVICE_VAULT_KEY environment variable for backward compatibility
     env_key = os.environ.get("SERVICE_VAULT_KEY")
@@ -348,7 +348,7 @@ def init_keyring(key_id: str = "v1", keyring_path: Optional[str] = None) -> dict
             key = os.urandom(_KEY_LENGTH).hex()
     else:
         key = os.urandom(_KEY_LENGTH).hex()
-    
+
     now = datetime.now(UTC).isoformat()
     data = {
         "current": key_id,
@@ -365,9 +365,9 @@ def rotate_master_key(key_id: str, keyring_path: Optional[str] = None) -> dict:
     data = _get_keyring() if path.is_file() else {"current": None, "keys": {}, "service_deks": {}}
 
     if not _KEY_ID_PATTERN.match(key_id):
-        raise ServiceVaultKeyUnreadable(f"Invalid key id {key_id!r}")
+        raise ServiceVaultKeyUnreadableError(f"Invalid key id {key_id!r}")
     if key_id in data["keys"]:
-        raise ServiceVaultKeyUnreadable(f"Version {key_id!r} already in keyring")
+        raise ServiceVaultKeyUnreadableError(f"Version {key_id!r} already in keyring")
 
     key = os.urandom(_KEY_LENGTH).hex()
     now = datetime.now(UTC).isoformat()
@@ -462,12 +462,12 @@ def get_service_dek(
 
     service_deks = data.get("service_deks", {}).get(service_id)
     if not service_deks:
-        raise ServiceVaultKeyMissing(f"No DEK found for service {service_id}")
+        raise ServiceVaultKeyMissingError(f"No DEK found for service {service_id}")
 
     current_version = service_deks.get("current_version")
     versions = service_deks.get("versions", {})
     if not current_version or current_version not in versions:
-        raise ServiceVaultKeyMissing(f"No current DEK version for service {service_id}")
+        raise ServiceVaultKeyMissingError(f"No current DEK version for service {service_id}")
 
     version_info = versions[current_version]
     wrapped_key_b64 = version_info["wrapped_key"]
@@ -583,12 +583,12 @@ def rewrap_service_deks(
 
     service_deks = data.get("service_deks", {}).get(service_id)
     if not service_deks:
-        raise ServiceVaultKeyMissing(f"No DEK found for service {service_id}")
+        raise ServiceVaultKeyMissingError(f"No DEK found for service {service_id}")
 
     current_version = service_deks.get("current_version")
     versions = service_deks.get("versions", {})
     if not current_version or current_version not in versions:
-        raise ServiceVaultKeyMissing(f"No current DEK version for service {service_id}")
+        raise ServiceVaultKeyMissingError(f"No current DEK version for service {service_id}")
 
     version_info = versions[current_version]
     old_wrapped_b64 = version_info["wrapped_key"]
