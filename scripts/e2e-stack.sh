@@ -32,6 +32,7 @@ case "${1:-}" in
           -e SECRET_KEY="$(openssl rand -hex 24)" -e ENCRYPTION_KEY="$(openssl rand -hex 24)" \
           -e SYSPASS_PASSWORD_SALT="$(openssl rand -hex 30)" -e TRUSTED_PROXY_HOSTS='["172.31.91.10"]' \
           -e AUTO_INIT_DB_ON_STARTUP=true -e WEB_CONCURRENCY="${WEB_CONCURRENCY:-1}" \
+          -e SQLALCHEMY_SCHEMA_GUARD=false \
           -e BACKUP_KEYRING_PATH=/app/config/keyring/backup-keyring.json \
           -e BACKUP_KEYRING_ALLOW_WORLD_READ=1 \
           -v /tmp/ci-keyring:/app/config/keyring:ro \
