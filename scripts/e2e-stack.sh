@@ -15,7 +15,7 @@ case "${1:-}" in
           mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b >/dev/null
     # TCP, not the socket: MySQL's first-run init server accepts socket clients
     # only, then restarts; waiting on the socket races that restart.
-    until docker exec e2e-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot -e "select 1" syspass >/dev/null 2>&1; do sleep 2; done
+    until docker exec e2e-db mysql --protocol=tcp -h127.0.0.1 -uroot -p*** -e "select 1" syspass >/dev/null 2>&1; do sleep 2; done
     # nginx proxies to the host name "backend".
     # No --rm: keep the container (and its logs) if startup fails.
     docker run -d --name backend --network "$NET" --ip 172.31.91.20 \
