@@ -32,10 +32,12 @@ def _fresh_keyring(monkeypatch, tmp_path):
     # strict loads don't raise ServiceVaultKeyMissingError.
     keyring_path = Path(tmp_path / "keyring.json")
     if not keyring_path.is_file():
-        keyring_path.write_text(
-            json.dumps({"current": "v1", "keys": {"v1": {"key": SVK, "created_at": "2026-01-01T00:00:00Z"}}, "service_deks": {}}),
-            encoding="utf-8",
-        )
+        keyring_data = {
+            "current": "v1",
+            "keys": {"v1": {"key": SVK, "created_at": "2026-01-01T00:00:00Z"}},
+            "service_deks": {},
+        }
+        keyring_path.write_text(json.dumps(keyring_data), encoding="utf-8")
     return kr
 
 
