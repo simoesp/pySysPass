@@ -2,6 +2,7 @@
 import asyncio
 import os
 import secrets
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -39,7 +40,7 @@ def test_readiness_tracks_canonical_schema_on_mysql(storage):  # noqa: F811
         from alembic.command import upgrade as alembic_upgrade
         from alembic.config import Config
         settings.DATABASE_URL = db_url
-        alembic_upgrade(Config("alembic.ini"), "head")
+        alembic_upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
         assert asyncio.run(run_readiness_checks(engine, config=config))["ready"] is True
 
         with engine.begin() as conn:
