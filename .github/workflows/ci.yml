@@ -278,8 +278,6 @@ jobs:
                   c.execute(text(f"SELECT * FROM {view} LIMIT 0"))
           assert bootstrap_database(e) is False, "bootstrap must be idempotent"
           PY
-      - name: Upgrade PHP-compatible database with Python extensions
-        run: python -m alembic upgrade head
       # API/import behavior that SQLite cannot prove (NOT NULL FKs, strict
       # column limits). Uses its own disposable database on this server.
       - name: Canonical MySQL account, import, and readiness tests
