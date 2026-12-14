@@ -18,6 +18,9 @@ paths = [
   '''portainer-stack\.yml''',
   '''\.env\..*\.example''',
   '''tests/fixtures/.*''',
+  # Test files with fake/sample passwords, not real credentials:
+  '''tests/test_bootstrap\.py''',
+  '''scripts/php-rollback-test\.sh''',
   # Historical upstream sysPass PHP files (present only in early commits,
   # removed from the tree): PHP test fixtures/vendored JS, sample data only.
   '''tests/SP/.*''',
