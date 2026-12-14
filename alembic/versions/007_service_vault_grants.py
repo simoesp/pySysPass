@@ -28,7 +28,7 @@ def upgrade() -> None:
         sa.Column('grant_id', sa.String(64), nullable=False),
         sa.Column('service_id', sa.String(64), nullable=False),
         sa.Column('grant_kind', sa.String(32), nullable=False, server_default="master"),
-        sa.Column('grant_envelope', mysql.LONGVARBINARY(), nullable=False),
+        sa.Column('grant_envelope', mysql.LONGBLOB(), nullable=False),
         sa.Column('grant_envelope_nonce', mysql.VARBINARY(12), nullable=False),
         sa.Column('master_version', sa.Integer(), nullable=False, server_default=sa.text("1")),
         sa.Column('root_key_version', sa.String(32), nullable=False),
