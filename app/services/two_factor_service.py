@@ -1,6 +1,25 @@
 import base64
+import json
+import time
+from pathlib import Path
+from typing import List, Optional, Tuple
 
 import pyotp
+
+from app.core.config import BASE_DIR
+from app.core.php_authenticator import (
+    PLUGIN_NAME,
+    PLUGIN_VERSION_LEVEL,
+    AuthenticatorState,
+    decrypt_state,
+    encrypt_state,
+    generate_recovery_codes,
+    is_native_row,
+    make_initialization_key,
+)
+from app.core.runtime_json_config import locked_path, write_text_atomically
+from app.models.account import Plugin, PluginData
+from app.services.account_service import VaultRequiredError
 
 # Patch pyotp.TOTP to accept shorter secrets (for PHP Authenticator compatibility)
 # PHP Authenticator uses 16-char base32 secrets (80 bits), but pyotp 2.9.0+ requires 112 bits.
@@ -13,23 +32,6 @@ class _LenientTOTP(pyotp.TOTP):
         return base64.b32decode(s, casefold=True)
 
 pyotp.TOTP = _LenientTOTP
-
-
-import json
-from pathlib import Path
-import time
-from typing import List, Optional, Tuple
-
-import pyotp
-
-from app.core.config import BASE_DIR
-from app.core.php_authenticator import (
-    PLUGIN_NAME, PLUGIN_VERSION_LEVEL, AuthenticatorState, decrypt_state, encrypt_state,
-    generate_recovery_codes, is_native_row, make_initialization_key,
-)
-from app.core.runtime_json_config import locked_path, write_text_atomically
-from app.models.account import Plugin, PluginData
-from app.services.account_service import VaultRequiredError
 
 class TwoFactorService:
     """TOTP-based two-factor authentication service"""

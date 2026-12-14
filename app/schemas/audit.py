@@ -200,7 +200,10 @@ class AuditRetentionPolicyResponse(BaseModel):
 class AuditRetentionPolicyCreate(BaseModel):
     """Request model for creating/updating a retention policy."""
 
-    data_type: str = Field(..., description="Data type: application_logs, database_events, immutable_archive, compliance_reports")
+    data_type: str = Field(
+        ...,
+        description="Data type: application_logs, database_events, immutable_archive, compliance_reports",
+    )
     retention_days: int = Field(..., ge=1, description="Retention period in days")
     storage_location: Optional[str] = None
     enabled: bool = True

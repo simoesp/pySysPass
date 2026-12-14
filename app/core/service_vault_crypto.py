@@ -693,12 +693,12 @@ def decrypt_service_vault_context(blob: bytes, key_id: Any = None,
 
 def rotate_service_vault_master_key(new_key_id: str) -> dict:
     """Rotate the master SERVICE_VAULT_KEY and rewrap all service DEKs.
-    
+
     This implements the 'On Service Key Change' procedure from ADR-0010 §13 as amended by §17:
     1. Add new master key version to keyring
     2. Rewrap all service DEKs with the new master key
     3. Old key retained for historical context decryption
-    
+
     Returns info about the rotation.
     """
     from app.core.service_vault_keyring import rotate_master_key
@@ -717,10 +717,10 @@ def rotate_service_vault_master_key(new_key_id: str) -> dict:
 
 def rotate_service_context_key(service_id: str) -> dict:
     """Rotate the DEK for a specific service (independent rotation per ADR-0010 §13).
-    
+
     This generates a new DEK for the service wrapped with the current master key.
     The old DEK version is retained in the keyring for decrypting existing contexts.
-    
+
     Returns info about the rotation.
     """
     from app.core.service_vault_keyring import rotate_service_dek
@@ -730,7 +730,7 @@ def rotate_service_context_key(service_id: str) -> dict:
 
 def rewrap_service_context_key(service_id: str, new_master_key_id: str) -> dict:
     """Rewrap a service's DEK with a different master key version.
-    
+
     Used during master key rotation to migrate a specific service's DEK.
     """
     return rewrap_service_deks(service_id, new_master_key_id)
