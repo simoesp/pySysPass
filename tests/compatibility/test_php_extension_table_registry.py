@@ -28,6 +28,7 @@ PYTHON_EXTENSION_TABLES = {
     "service_auth_tokens",
     "service_vault_contexts",
     "service_vault_grants",
+    "service_vault_keyring_state",
 }
 
 
