@@ -21,14 +21,16 @@ Failed clusters are defect-documenting or environment-blocked; none were skipped
 
 | Cluster | Count | Classification |
 |---------|-------|----------------|
-| `tests/test_emergency_auth.py` (audit trail, offline recovery, session revocation) | 5 | Failed — ADR-0014 behaviours incomplete; tracked by IMPL-031/IMPL-016 area |
-| `tests/test_impl010_seal_matrix.py::test_seal_matrix` | 1 | Failed — `PermissionError` writing default keyring path (`/etc/syspass/…` not writable for test uid): environment gap, keyring bootstrap decision (see risk register T-CFG-05) |
-| `tests/test_master_password_rotation.py` (preconditions, maintenance mode) | 2 | Failed — rotation flow defects |
-| `tests/test_production_security.py::test_production_accepts_effective_dotenv_secrets` | 1 | Failed — dotenv/effective-config precedence defect |
-| `tests/test_readiness.py` (ready-when-OK, malformed runtime config) | 2 | Failed — readiness logic defects (T-DEP-09 area, IMPL-016) |
-| `tests/test_service_vault_forward_security.py` (post-revoke reveal, internal validation) | 2 | Failed — forward-security regressions on service vault |
-| `tests/test_service_vault_operator_bootstrap.py` | 1 | Failed — operator bootstrap path |
-| Remaining FAILED lines beyond captured tail window | ~14 | Full list to be re-issued via `--lf` and recorded; clusters above are the confirmed ones |
+| `tests/test_emergency_auth.py` (endpoint auth 13, audit trail 1, offline recovery 3, revocation-on-deactivation 1) | 18 | Failed — skipif masks removed (3504551) exposed ADR-0014 gaps end-to-end; defect-documenting, tracked by new Phase-6 card IMPL-041 |
+| `tests/test_backup_encryption.py::test_restore_wrong_key_fails` | 1 | Failed — wrong-key restore acceptance defect (ADR-0013 crypto boundary) |
+| `tests/test_backup_integrity_authenticity.py::test_signature_missing_from_manifest_fails` | 1 | Failed — manifest signature-omission not rejected (ADR-0013) |
+| `tests/test_impl010_seal_matrix.py::test_seal_matrix` | 1 | Failed — `PermissionError` writing default keyring path (`/etc/syspass/…` not writable for test uid): environment gap, keyring bootstrap decision (GOV-002) |
+| `tests/test_master_password_rotation.py` (preconditions, maintenance mode) | 2 | Failed — rotation flow defects (ADR-0008 lifecycle) |
+| `tests/test_production_security.py::test_production_accepts_effective_dotenv_secrets` | 1 | Failed — dotenv/effective-config precedence defect (ADR-0017) |
+| `tests/test_readiness.py` (ready-when-OK, malformed runtime config) | 2 | Failed — readiness logic defects (T-DEP-09 area) |
+| `tests/test_service_vault_forward_security.py` (post-revoke reveal, internal validation) + `test_service_vault_operator_bootstrap.py` | 3 | Failed — service-vault forward-security + operator-bootstrap regressions (ADR-0010); new Phase-3 card IMPL-042 |
+
+(28 failures reported by pytest; one parametrized rotation id overlaps the preconditions list — cluster counts above enumerate distinct FAILED node ids, reproduced deterministically by the 2026-11-27 `--lf` re-run in 10.7 s.)
 
 Matrix rows below that cite these files now record Failed where the scenario is in a
 failed cluster; "Passed (2026-11-27)" claims apply only to files actually observed green.
@@ -48,15 +50,15 @@ failed cluster; "Passed (2026-11-27)" claims apply only to files actually observ
 | 0010 | Service token end-to-end auth | HTTP surface resolves service tokens | T-API-02 | IMPL-025 | Token issued → authenticated request | **Not implemented** (no HTTP router) | Documented, Blocked on IMPL-025 | G2 |
 | 0011 | Audit HMAC integrity | Entries verify against HMAC key | T-CFG-04, T-REP-* | IMPL-023 | Tamper detection on audit row | `tests/test_account_audit.py` | Implemented (partial: audit fields), verify-key matrix **Not implemented** | G2 |
 | 0013 | Backup/restore round-trip | Restored DB cryptographically identical | T-IDI-07 | — | Create backup → offline restore → decrypt account | `scripts/test_backup_recovery.py` (CI: MySQL bootstrap+recovery job) | Implemented, Passed (CI) | G3 |
-| 0013 | Backup encryption parity | Backup crypto interoperable | T-IDI-07 | — | Encrypted backup vectors | `tests/test_backup_encryption.py`, `tests/test_backup_integrity_authenticity.py` | Implemented, Executed, Passed (2026-11-27) | G2 |
-| 0014 | Emergency auth (break-glass) | Extension-table absence → 401-class, not 500 | T-API-03 | IMPL-016 | POST /auth/emergency before alembic upgrade | `tests/test_emergency_auth.py` (+ stale skipifs IMPL-031) | Implemented; Executed (2026-11-27), **Failed (5: audit trail, offline recovery, revocation-on-deactivation)** | G2 |
+| 0013 | Backup encryption parity | Backup crypto interoperable | T-IDI-07 | — | Encrypted backup vectors | `tests/test_backup_encryption.py`, `tests/test_backup_integrity_authenticity.py` | Implemented, Executed (2026-11-27), **Failed (2: restore-with-wrong-key accepted; manifest signature omission not rejected)** — parity vectors passed | G2 |
+| 0014 | Emergency auth (break-glass) | Extension-table absence → 401-class, not 500 | T-API-03 | IMPL-041 (new, Phase 6) | POST /auth/emergency full ADR-0014 matrix | `tests/test_emergency_auth.py` (+ stale skipifs IMPL-031) | Implemented; Executed (2026-11-27), **Failed (18 node ids: endpoint auth, audit, offline recovery, revocation)** | G2 |
 | 0015 | Non-root container execution | No root runtime | T-DEP-06 | Phase 7 | Image User field + whoami | `Dockerfile` + container smoke (deployment suite) | Implemented (Debian image), Executed (manual, pre-AIRR); **UBI/OpenShift variants Not implemented** | G3 |
 | 0015 | Readiness/liveness probes | Ready only when DB+schema+storage OK | T-DEP-09 | IMPL-016 | Ready endpoint under schema skew | `tests/test_readiness.py`, `tests/test_mysql_readiness.py` | Implemented (no version gate yet), Executed (2026-11-27), **Failed (2: ready-when-all-OK, malformed runtime config)**; version-gate scenario **Not implemented** | G2 |
 | 0015 | Bootstrap serialization | Single bootstrapper under concurrency | T-MIG-01 | IMPL-029 | N concurrent bootstrap calls (MySQL `GET_LOCK`) | **Not implemented** (multi-replica concurrency test) | Documented | G2 |
 | 0015 | Trusted proxy validation | Untrusted XFF ignored | T-DEP-07 | IMPL-013/config | Spoofed XFF from untrusted source | `tests/test_production_security.py` (static config cases) | Documented; request-level test **Not implemented** | G2 |
 | 0016 | Alembic owns Python-native extensions only | No runtime DDL at startup | T-MIG-02 | IMPL-016, schema guard | Runtime DDL attempt rejected | **Not implemented** (TEST-013) | Documented | G2 |
 | 0016 | Alembic on populated PHP DB | Upgrade preserves runtime data | T-MIG-01, T-TEST-02 | IMPL-015 (re-scoped, coordinated authority), IMPL-028 | Bootstrap from `dbstructure.sql` + fixtures → `alembic upgrade head` → data intact | `tests/test_alembic_upgrade_php_bootstrap.py` (uncommitted; needs Phase-2 cluster) | Documented, Implemented (working tree), Executed (2026-11-27 baseline), Passed (2026-11-27); **not CI-committed yet** | G2 |
-| 0016 | Coordinated schema-mutation lock | Bootstrap ∩ Alembic never concurrent | T-MIG-01 | IMPL-015 (re-scoped per Decision 6) | Mutual-exclusion race; timeout≠duration | **Not implemented** (TEST-011 extended) | Documented (Decision 6, 2026-11-27) | G2 |
+| 0016 | Coordinated schema-mutation lock | Bootstrap ∩ Alembic never concurrent | T-MIG-01 | IMPL-015 (re-scoped per Decision 6), IMPL-035 | Mutual-exclusion race; timeout≠duration | TEST-011 extended | Implemented, Executed, Passed (coordinated lock + TEST-011 mutex/timeout tests on SQLite lock path); MySQL GET_LOCK path skip-if-gated locally, runs in CI backend-tests-mysql | G2 |
 | 0016 | Interrupted migration recovery | Documented + drilled recovery | T-MIG-03, T-MIG-05 | ADR-0016 §recovery | Kill mid-migration → recover | **Not implemented** (downgrade drill) | Documented | G2 |
 | 0017 | Production fail-fast config validation | Weak/placeholder production secrets rejected | T-CFG-01 | IMPL-013 | Placeholder/short env values in prod mode | `tests/test_production_security.py` | Implemented, Executed (2026-11-27), **Failed (1: effective dotenv secrets rejected)** — remainder of file passed | G2 |
 | 0017 | Mounted secrets layer (`secrets_dir`) | Secrets readable from files | T-DEP-05 | IMPL-022 | Secrets dir injection equivalence | **Not implemented** (TEST-018) | Documented | G2 |

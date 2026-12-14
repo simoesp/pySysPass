@@ -59,7 +59,11 @@ This project must remain fully compatible with the original sysPass PHP version.
 
 Rules:
 - Treat sysPass PHP compatibility as a hard requirement, not a best-effort goal.
-- Do not add Python-only database columns, tables, defaults, constraints, or persisted semantics unless they also exist in the upstream PHP schema.
+- Do not add Python-only database columns, defaults, constraints, or persisted semantics to PHP-owned tables; PHP-owned tables and columns must match the upstream PHP schema (`docs/adr/0016-database-schema-ownership-and-migration-governance.md`, section 2.1 "Schema Ownership Boundaries").
+- Python-only extension tables are permitted only when all of the following hold:
+  - they are registered in the ADR-0016 extension-table inventory (section 9 "Python Extension Schema Inventory");
+  - they never alter PHP-owned tables or columns (section 8 "Schema Guard Contract");
+  - they are created by Alembic migrations and covered by extension-table tests (`tests/compatibility/test_initial_migration.py`, `tests/test_alembic_upgrade_php_bootstrap.py`).
 - Before changing models, migrations, import/export, auth, permissions, encryption, or runtime config, verify behavior against the schema files in `schemas/` and the compatibility helpers in:
   - `app/models/account.py`
   - `app/models/php_compatibility.py`

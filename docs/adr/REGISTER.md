@@ -21,7 +21,7 @@ This register tracks all Architectural Decision Records for pySysPass.
 | ADR-0013 | Backup, Disaster Recovery and Cryptographic Recoverability | **Proposed** | ❌ Not Implemented | ❌ Not Verified | T-IDI-07 |
 | ADR-0014 | Emergency Authentication and Offline Recovery Access | **Proposed** | ❌ Not Implemented | ❌ Not Verified | T-EVP-08, T-PM-07, T-EAM-01, T-EAM-02, T-EAM-03 |
 | ADR-0015 | Deployment Architecture and Infrastructure Requirements | **Active** | ⚠️ Partially Implemented | ⚠️ Partially Verified | T-DEP-01 to T-DEP-12 |
-| ADR-0016 | Database Schema Ownership and Migration Governance | **Active** | ⚠️ Partially Implemented | ⚠️ Partially Verified | T-MIG-01 to T-MIG-05 |
+| ADR-0016 | Database Schema Ownership and Migration Governance | **Active** | ✅ Implemented (migration lock) / ⚠️ Partially (readiness, shape validation) | ✅ Verified (lock + TEST-011) / ⚠️ Partially (readiness) | T-MIG-01 to T-MIG-05 |
 | ADR-0017 | Configuration and Secret Management | **Active** | ⚠️ Partially Implemented | ✅ Discovery Verified | T-CFG-01 to T-CFG-05 |
 | ADR-0018 | API Versioning and Integration Compatibility | **Active** | ⚠️ Partially Implemented | ✅ Discovery Verified | T-API-01 to T-API-04 |
 | ADR-0019 | Testing and CI/CD Governance | **Active** | ✅ Implemented (CI) | ✅ Discovery Verified | T-TEST-01, T-TEST-02 |
@@ -108,7 +108,7 @@ This register tracks all Architectural Decision Records for pySysPass.
 ### ADR-0010: Service Accounts, Workload Identity and Automated Credential Retrieval
 - **Status:** Accepted (decision record completed by the ADR-0010 key-hierarchy amendment, §17)
 - **Decision:** Hybrid model with dedicated service identities and hardened service tokens (Option D). The service vault key hierarchy and authoritative-key precedence are recorded in ADR-0010 §17 (amendment).
-- **Implementation:** Partially implemented - service vault keyring, per-service DEK wrapping/rotation, and vault-context cryptography implemented (`app/core/service_vault_keyring.py`, `app/core/service_vault_crypto.py`, `app/core/service_vault_key.py`). However, an existing keyring file silently overrides `SERVICE_VAULT_KEY` in `resolve_service_vault_key()` — a precedence divergence from the §17 decision, recorded explicitly there as unresolved.
+- **Implementation:** Partially implemented - service vault keyring, per-service DEK wrapping/rotation, and vault-context cryptography implemented (`app/core/service_vault_keyring.py`, `app/core/service_vault_crypto.py`, `app/core/service_vault_key.py`). However, an existing keyring file silently overrides `SERVICE_VAULT_KEY` in `resolve_service_vault_key()` — a precedence divergence from the §17 decision, recorded explicitly there as unresolved. **Resolution decided 2026-11-28 (D-a, ADR-0010 §18.3): explicit `SERVICE_VAULT_KEY_SOURCE`; implementation SEC-DA.**
 - **Verification:** Not verified - IMPL-010 probe (`tests/test_impl010_probe.py`) executes but fails with a documented DEK-lookup error; not green. Verification must not be claimed from documentation alone.
 - **Dependencies:** ADR-0003, ADR-0008, ADR-0009
 - **Outstanding Decisions:**
@@ -185,8 +185,8 @@ This register tracks all Architectural Decision Records for pySysPass.
 ### ADR-0016: Database Schema Ownership and Migration Governance
 - **Status:** Active
 - **Decision:** Bootstrap owns PHP base schema creation (IF NOT EXISTS); Alembic owns Python extensions (003-005+); runtime DDL blocked by schema guard; Alembic version check required at readiness; migration lock required for Alembic
-- **Implementation:** Partially implemented — bootstrap + schema guard verified; Alembic exists but not invoked at startup; migration locking only for bootstrap; `python_init.sql` dead code; PHP `.sql` migration files unused
-- **Verification:** Partially verified — table existence check verified; shape validation missing; Alembic idempotency risk documented
+- **Implementation:** Partially implemented — bootstrap + schema guard verified; Alembic exists but not invoked at startup; **coordinated schema-mutation lock `pysyspass_schema_mutation` implemented for bootstrap and Alembic (IMPL-035)**; `python_init.sql` dead code; PHP `.sql` migration files unused
+- **Verification:** Partially verified — table existence check verified; shape validation missing; **Alembic 001 baseline stamp and lock coordination verified (IMPL-035; tests/test_alembic_lock_serialization.py TEST-011)**
 - **Dependencies:** ADR-0002 (PHP compat contract), ADR-0013 (backup prerequisites), ADR-0015 (deployment)
 - **Outstanding Decisions:**
   - Alembic GET_LOCK in env.py
@@ -280,10 +280,12 @@ This register tracks all Architectural Decision Records for pySysPass.
 | Migration privilege separation enforcement | ADR-0016 | Pending (decision needed) | Medium |
 | Raw `os.environ` secret policy (bring into Settings or exempt) | ADR-0017 | Pending (decision needed) | Medium |
 | `SYSPASS_PASSWORD_SALT` mandatory in production | ADR-0017 | **CONDITIONALLY APPROVED 2026-11-27** — compatibility-aware validation; never substitute salt on adopted data; effective-salt ≠ env-var-only check (Decision 4; semantics table in ADR-0017) | Closed (impl: IMPL-019 re-scoped) |
-| `SERVICE_VAULT_KEY` startup validation when service accounts enabled | ADR-0017 | **PEND** — presented for approval (with keyring bootstrap decisions, see risk register T-CFG-05) | High |
-| Service-vault keyring bootstrap: rotation state on read-only mounted secret vs writable volume vs DB backend | ADR-0010/0017 | **PEND** — presented for approval (multi-replica + OpenShift interaction) | High |
+| `SERVICE_VAULT_KEY` startup validation when service accounts enabled | ADR-0010/0017 | **APPROVED (owner-ratified 2026-11-28, Q1 option a)**: mandatory when the persistent vault is enabled; explicit startup validation; no insecure default; no silent key generation under any condition; no SECRET_KEY/ENCRYPTION_KEY fallback (ADR-0010 §18.1) | In progress (IMPL-042, SEC-DA) |
+| Service-vault keyring bootstrap: rotation state on read-only mounted secret vs writable volume vs DB backend | ADR-0010/0017 | **APPROVED (owner-ratified 2026-11-28, Q2 modified a)**: read-only root secrets, never written back; mutable keyring state behind a storage abstraction (file / DB-wrapped / read-only+redeploy) (ADR-0010 §18.2) | In progress (IMPL-043) |
+| Service vault root-key source selection (D-a) | ADR-0010/0017 | **APPROVED 2026-11-28**: explicit `SERVICE_VAULT_KEY_SOURCE`; refuse when both sources are present and unselected; no fallback (ADR-0010 §18.3) | In progress (SEC-DA) |
+| AIRR §4 service-vault provisioning model | ADR-0010 | **PEND (GOV-002B)**: IMPL-044 proposal for owner approval (ADR-0010 §18.5) | High |
 | Structured error contract (breaking change for /api/v1) | ADR-0018 | Deferred (post-readiness) | Medium |
-| Enable feature branch CI | ADR-0019 | **AUTHORIZED 2026-11-27** — triggers widened; commit pending push observation | In progress (IMPL-028) |
+| Enable feature branch CI | ADR-0019 | **AUTHORIZED & COMMITTED 2026-11-27** — triggers widened in commit 5e2923c, pushed to `fix/production-readiness-foundations`; first run observation pending | In progress (IMPL-028) |
 | Alembic-on-populated-DB integration test before ADR-0016 verification | ADR-0019 | **AUTHORIZED** — test written+executed locally 2026-11-27; commit lands with Phase-2 migration cluster | In progress (IMPL-028) |
 | Create unified ADR verification matrix | ADR-0019/0020 | **APPROVED & DELIVERED 2026-11-27** — `docs/tests/verification-matrix.md` | Closed |
 
