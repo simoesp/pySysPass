@@ -46,7 +46,7 @@ class KeyringStoreError(RuntimeError):
     """Base error for keyring store failures."""
 
 
-class KeyringVersionConflict(KeyringStoreError):
+class KeyringVersionConflictError(KeyringStoreError):
     """Version mismatch during concurrent write (compare-and-swap failed)."""
 
 
@@ -56,6 +56,9 @@ class KeyringCorruptionError(KeyringStoreError):
 
 class KeyringLockError(KeyringStoreError):
     """Failed to acquire storage lock."""
+
+
+KeyringVersionConflict = KeyringVersionConflictError
 
 
 # ─── Abstract Base ──────────────────────────────────────────────────────────
@@ -100,7 +103,7 @@ class KeyringStore(ABC):
             New version number written.
 
         Raises:
-            KeyringVersionConflict: if expected_version doesn't match storage
+            KeyringVersionConflictError: if expected_version doesn't match storage
         """
         ...
 
@@ -297,7 +300,7 @@ class FileKeyringStore(KeyringStore):
                     current_version = 0
 
             if expected_version is not None and current_version != expected_version:
-                raise KeyringVersionConflict(
+                raise KeyringVersionConflictError(
                     f"Version mismatch: expected {expected_version}, got {current_version}"
                 )
 
@@ -326,7 +329,11 @@ class FileKeyringStore(KeyringStore):
                 c in "0123456789abcdefABCDEF" for c in env_key
             ):
                 candidate = bytes.fromhex(env_key)
-            key = candidate[:_KEY_LENGTH].hex() if len(candidate) >= _KEY_LENGTH else os.urandom(_KEY_LENGTH).hex()
+            key = (
+                candidate[:_KEY_LENGTH].hex()
+                if len(candidate) >= _KEY_LENGTH
+                else os.urandom(_KEY_LENGTH).hex()
+            )
         else:
             key = os.urandom(_KEY_LENGTH).hex()
 
@@ -499,7 +506,7 @@ class DBKeyringStore(KeyringStore):
                     current_version = row.version
 
                 if expected_version is not None and current_version != expected_version:
-                    raise KeyringVersionConflict(
+                    raise KeyringVersionConflictError(
                         f"Version mismatch: expected {expected_version}, got {current_version}"
                     )
 
@@ -559,7 +566,11 @@ class DBKeyringStore(KeyringStore):
                         c in "0123456789abcdefABCDEF" for c in env_key
                     ):
                         candidate = bytes.fromhex(env_key)
-                    key = candidate[:_KEY_LENGTH].hex() if len(candidate) >= _KEY_LENGTH else os.urandom(_KEY_LENGTH).hex()
+                    key = (
+                        candidate[:_KEY_LENGTH].hex()
+                        if len(candidate) >= _KEY_LENGTH
+                        else os.urandom(_KEY_LENGTH).hex()
+                    )
                 else:
                     key = os.urandom(_KEY_LENGTH).hex()
 
@@ -655,6 +666,7 @@ __all__ = [
     "FileKeyringStore",
     "DBKeyringStore",
     "KeyringStoreError",
+    "KeyringVersionConflictError",
     "KeyringVersionConflict",
     "KeyringCorruptionError",
     "KeyringLockError",

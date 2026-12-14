@@ -212,10 +212,10 @@ def php_acl_data(db_session):
 def php_authenticator_data(db_session, test_user):
     """Seed database with PHP-authored Authenticator 2FA data."""
     fixture = _load_authenticator_fixture()
-    MASTER = fixture["master_password"]
-    ROW = fixture["plugin_data"]
+    master = fixture["master_password"]
+    row = fixture["plugin_data"]
 
-    store_user_master_pass(test_user, "testpassword", MASTER)
+    store_user_master_pass(test_user, "testpassword", master)
     db_session.add(Config(parameter="masterPwd", value=hash_master_key(MASTER)))
     db_session.add(Plugin(name="Authenticator", enabled=True, available=True, versionLevel="310.19012201"))
     db_session.flush()
@@ -271,13 +271,18 @@ def php_item_presets_data(db_session):
 class TestPhpToPythonToPhpRoundTrip:
     """PHP writes → Python reads → Python writes → PHP reads."""
 
-    def test_php_authored_account_round_trip(self, db_session, php_crypto_data, encryption_service, tmp_path, monkeypatch):
+    def test_php_authored_account_round_trip(
+        self, db_session, php_crypto_data, encryption_service, tmp_path, monkeypatch
+    ):
         """PHP-authored account read by Python, updated, then verified by PHP."""
         monkeypatch.setattr(
             "app.core.runtime_json_config.settings.SYSPASS_RUNTIME_CONFIG_JSON_PATH", str(tmp_path / "rt.json")
         )
         monkeypatch.setattr(settings, "SYSPASS_PASSWORD_SALT", SALT)
-        monkeypatch.setattr("app.core.syspass_runtime_config.load_syspass_runtime_config", lambda: {"passwordSalt": SALT})
+        monkeypatch.setattr(
+            "app.core.syspass_runtime_config.load_syspass_runtime_config",
+            lambda: {"passwordSalt": SALT},
+        )
 
         fixture = php_crypto_data
         known = fixture["known_values"]
@@ -342,12 +347,12 @@ class TestPhpToPythonToPhpRoundTrip:
     def test_php_authored_2fa_round_trip(self, db_session, php_authenticator_data, encryption_service, test_user):
         """PHP-authored 2FA state read by Python, backup code used, verified by Python."""
         fixture = php_authenticator_data
-        MASTER = fixture["master_password"]
-        EXPECTED = fixture["expected"]
+        master = fixture["master_password"]
+        expected = fixture["expected"]
 
-        store = TwoFactorStore(db_session, encryption_service, master_pass=MASTER)
+        store = TwoFactorStore(db_session, encryption_service, master_pass=master)
         assert store.is_enabled(test_user.id)
-        assert store.get_secret(test_user.id) == EXPECTED["IV"]
+        assert store.get_secret(test_user.id) == expected["IV"]
         assert store.get_backup_codes(test_user.id) == EXPECTED["recoveryCodes"]
 
         # Python uses a recovery code
@@ -413,13 +418,18 @@ class TestPhpToPythonToPhpRoundTrip:
 class TestPythonToPhpToPythonRoundTrip:
     """Python writes → PHP reads → PHP writes → Python reads."""
 
-    def test_python_create_account_php_reads(self, db_session, encryption_service, test_user, tmp_path, monkeypatch):
+    def test_python_create_account_php_reads(
+        self, db_session, encryption_service, test_user, tmp_path, monkeypatch
+    ):
         """Python creates account → PHP decrypts correctly."""
         monkeypatch.setattr(
             "app.core.runtime_json_config.settings.SYSPASS_RUNTIME_CONFIG_JSON_PATH", str(tmp_path / "rt.json")
         )
         monkeypatch.setattr(settings, "SYSPASS_PASSWORD_SALT", SALT)
-        monkeypatch.setattr("app.core.syspass_runtime_config.load_syspass_runtime_config", lambda: {"passwordSalt": SALT})
+        monkeypatch.setattr(
+            "app.core.syspass_runtime_config.load_syspass_runtime_config",
+            lambda: {"passwordSalt": SALT},
+        )
 
         service = AccountService(db_session, encryption_service)
         created = service.create_account(
@@ -523,9 +533,16 @@ class TestPythonToPhpToPythonRoundTrip:
         db_session.flush()
 
         account = Account(
-            userGroupId=test_user.userGroupId, userId=test_user.id, userEditId=test_user.id,
-            clientId=client.id, name="CSV Test", categoryId=category.id,
-            login="csvuser", url="https://csv.example", pass_=encryption_service.encrypt("csv-secret").encode(), key=b"",
+            userGroupId=test_user.userGroupId,
+            userId=test_user.id,
+            userEditId=test_user.id,
+            clientId=client.id,
+            name="CSV Test",
+            categoryId=category.id,
+            login="csvuser",
+            url="https://csv.example",
+            pass_=encryption_service.encrypt("csv-secret").encode(),
+            key=b"",
         )
         db_session.add(account)
         db_session.flush()
@@ -537,7 +554,12 @@ class TestPythonToPhpToPythonRoundTrip:
         csv_output = service.export_to_csv([account.id])
 
         # Import CSV
-        csv_importer = CsvImportService(db_session, encryption_service, test_user.id, master_password=TEST_MASTER_PASSWORD)
+        csv_importer = CsvImportService(
+            db_session,
+            encryption_service,
+            test_user.id,
+            master_password=TEST_MASTER_PASSWORD,
+        )
         parsed = csv_importer.parse_csv(csv_output)
         assert len(parsed) == 1
         assert parsed[0]["name"] == "CSV Test"
@@ -614,7 +636,12 @@ class TestImportExportPhpFixtures:
         db_session.delete(account)
         db_session.commit()
 
-        keepass_importer = KeePassImportService(db_session, encryption_service, test_user.id, master_password=TEST_MASTER_PASSWORD)
+        keepass_importer = KeePassImportService(
+            db_session,
+            encryption_service,
+            test_user.id,
+            master_password=TEST_MASTER_PASSWORD,
+        )
         parsed = keepass_importer.parse_keepass(keepass_xml)
         assert len(parsed) == 1
         assert parsed[0]["pass"] == known["account_password"]
@@ -627,7 +654,10 @@ class TestImportExportPhpFixtures:
         assert decrypted == known["account_password"]
 
     def test_php_crypto_account_export_import_csv(self, db_session, php_crypto_data, encryption_service, test_user):
-        """PHP-authored account exported to CSV shows [encrypted] (limitation: CSV export doesn't decrypt PHP-format without master password)."""
+        """PHP-authored account exported to CSV shows [encrypted].
+
+        CSV export cannot decrypt PHP-format data without the master password.
+        """
         fixture = php_crypto_data
         known = fixture["known_values"]
         account = db_session.get(Account, fixture["account"]["id"])
@@ -649,7 +679,12 @@ class TestImportExportPhpFixtures:
         db_session.delete(account)
         db_session.commit()
 
-        csv_importer = CsvImportService(db_session, encryption_service, test_user.id, master_password=TEST_MASTER_PASSWORD)
+        csv_importer = CsvImportService(
+            db_session,
+            encryption_service,
+            test_user.id,
+            master_password=TEST_MASTER_PASSWORD,
+        )
         parsed = csv_importer.parse_csv(csv_output)
         assert len(parsed) == 1
         # The CSV parser returns the raw CSV columns, so 'password' not 'pass'
@@ -666,12 +701,17 @@ class TestImportExportPhpFixtures:
 
     def test_php_keepass_fixture_import(self, db_session, encryption_service, test_user):
         """Upstream PHP KeePass fixture imports correctly."""
-        PHP_KEEPASS_FIXTURE = Path("../phpSysPass/tests/res/import/data_keepass.xml")
-        if not PHP_KEEPASS_FIXTURE.exists():
+        php_keepass_fixture = Path("../phpSysPass/tests/res/import/data_keepass.xml")
+        if not php_keepass_fixture.exists():
             pytest.skip("../phpSysPass KeePass fixture not available")
 
-        keepass_importer = KeePassImportService(db_session, encryption_service, test_user.id, master_password=TEST_MASTER_PASSWORD)
-        parsed = keepass_importer.parse_keepass(PHP_KEEPASS_FIXTURE.read_text(encoding="utf-8"))
+        keepass_importer = KeePassImportService(
+            db_session,
+            encryption_service,
+            test_user.id,
+            master_password=TEST_MASTER_PASSWORD,
+        )
+        parsed = keepass_importer.parse_keepass(php_keepass_fixture.read_text(encoding="utf-8"))
         assert len(parsed) == 5
         assert parsed[0]["name"] == "Sample Entry"
         assert parsed[0]["pass"] == "Password"
@@ -695,21 +735,21 @@ class TestDatabaseBidirectionalCompatibility:
         from sqlalchemy.dialects import mysql
         import re
 
-        ROOT = Path(__file__).resolve().parents[2]
-        SCHEMA_PATH = ROOT / "schemas" / "dbstructure.sql"
-        ORM_VIEWS = {"account_data_v", "account_search_v"}
+        root = Path(__file__).resolve().parents[2]
+        schema_path = root / "schemas" / "dbstructure.sql"
+        orm_views = {"account_data_v", "account_search_v"}
 
-        php_tables = parse_mysql_tables(SCHEMA_PATH)
+        php_tables = parse_mysql_tables(schema_path)
         orm_tables = {
             name: table for name, table in Base.metadata.tables.items()
-            if not table.info.get("is_php_extension") and name not in ORM_VIEWS
+            if not table.info.get("is_php_extension") and name not in orm_views
         }
 
         # All ORM tables must exist in PHP schema
         assert set(orm_tables.keys()) == set(php_tables.keys())
 
         # Column types must match (using baseline for known drifts)
-        BASELINE_DIR = Path(__file__).with_name("baselines")
+        baseline_dir = Path(__file__).with_name("baselines")
         mismatches = []
         for table_name, php_columns in php_tables.items():
             orm_table = orm_tables[table_name]
@@ -746,7 +786,14 @@ class TestDatabaseBidirectionalCompatibility:
         fixture = php_crypto_data
         known = fixture["known_values"]
         account = db_session.get(Account, fixture["account"]["id"])
-        assert decrypt_account_pass(account.pass_.decode(), account.key.decode(), known["master_password"]) == known["account_password"]
+        assert (
+            decrypt_account_pass(
+                account.pass_.decode(),
+                account.key.decode(),
+                known["master_password"],
+            )
+            == known["account_password"]
+        )
 
 
 # ----------------------------------------------------------------------
@@ -767,11 +814,21 @@ class TestMasterPasswordRotationInterop:
         )
         fixture = _load_crypto_fixture()
         old_master, new_master = fixture["known_values"]["master_password"], "Rotated-" + "ü" * 80
-        db_session.add_all([Config(parameter="masterPwd", value=fixture["config"]["masterPwd"]),
-                            Config(parameter="maintenance", value="true")])
-        db_session.add(Account(id=60, name="PHP", userId=test_user.id, userEditId=test_user.id, userGroupId=1,
-                               clientId=900, categoryId=900, pass_=fixture["account"]["pass"].encode(),
-                               key=fixture["account"]["key"].encode()))
+        db_session.add_all([
+            Config(parameter="masterPwd", value=fixture["config"]["masterPwd"]),
+            Config(parameter="maintenance", value="true"),
+        ])
+        db_session.add(Account(
+            id=60,
+            name="PHP",
+            userId=test_user.id,
+            userEditId=test_user.id,
+            userGroupId=1,
+            clientId=900,
+            categoryId=900,
+            pass_=fixture["account"]["pass"].encode(),
+            key=fixture["account"]["key"].encode(),
+        ))
         db_session.flush()
         from app.core.defuse_compat import encrypt_account_pass
         from app.models.account import AccountHistory
@@ -794,13 +851,18 @@ class TestMasterPasswordRotationInterop:
         assert result["accounts"] == [fixture["known_values"]["account_password"], "history"]
         assert result["hash_checks"] == [True, False]
 
-    def test_python_vault_rotated_php_reads(self, db_session, encryption_service, test_user, tmp_path, monkeypatch):
+    def test_python_vault_rotated_php_reads(
+        self, db_session, encryption_service, test_user, tmp_path, monkeypatch
+    ):
         """Python-created vault, rotated by pySysPass, then read by PHP."""
         monkeypatch.setattr(
             "app.core.runtime_json_config.settings.SYSPASS_RUNTIME_CONFIG_JSON_PATH", str(tmp_path / "rt.json")
         )
         monkeypatch.setattr(settings, "SYSPASS_PASSWORD_SALT", SALT)
-        monkeypatch.setattr("app.core.syspass_runtime_config.load_syspass_runtime_config", lambda: {"passwordSalt": SALT})
+        monkeypatch.setattr(
+            "app.core.syspass_runtime_config.load_syspass_runtime_config",
+            lambda: {"passwordSalt": SALT},
+        )
 
         service = AccountService(db_session, encryption_service)
         created = service.create_account(
@@ -838,13 +900,25 @@ class TestLegacyMigrationInterop:
             "app.core.runtime_json_config.settings.SYSPASS_RUNTIME_CONFIG_JSON_PATH", str(tmp_path / "rt.json")
         )
         monkeypatch.setattr(settings, "SYSPASS_PASSWORD_SALT", SALT)
-        monkeypatch.setattr("app.core.syspass_runtime_config.load_syspass_runtime_config", lambda: {"passwordSalt": SALT})
+        monkeypatch.setattr(
+            "app.core.syspass_runtime_config.load_syspass_runtime_config",
+            lambda: {"passwordSalt": SALT},
+        )
 
         from app.core.security import EncryptionService
         old = EncryptionService("legacy-encryption-key-32-bytes!!")
         db_session.add(Config(parameter="masterPwd", value=hash_master_key(TEST_MASTER_PASSWORD)))
-        db_session.add(Account(id=80, name="legacy", userId=test_user.id, userEditId=test_user.id, userGroupId=1,
-                               clientId=900, categoryId=900, pass_=old.encrypt("was-legacy").encode(), key=b""))
+        db_session.add(Account(
+            id=80,
+            name="legacy",
+            userId=test_user.id,
+            userEditId=test_user.id,
+            userGroupId=1,
+            clientId=900,
+            categoryId=900,
+            pass_=old.encrypt("was-legacy").encode(),
+            key=b"",
+        ))
         db_session.commit()
 
         LegacyFormatMigration(db_session, old.decrypt).migrate(TEST_MASTER_PASSWORD)
@@ -865,7 +939,10 @@ class TestLegacyMigrationInterop:
             "app.core.runtime_json_config.settings.SYSPASS_RUNTIME_CONFIG_JSON_PATH", str(tmp_path / "rt.json")
         )
         monkeypatch.setattr(settings, "SYSPASS_PASSWORD_SALT", SALT)
-        monkeypatch.setattr("app.core.syspass_runtime_config.load_syspass_runtime_config", lambda: {"passwordSalt": SALT})
+        monkeypatch.setattr(
+            "app.core.syspass_runtime_config.load_syspass_runtime_config",
+            lambda: {"passwordSalt": SALT},
+        )
 
         from app.core.security import EncryptionService
         old = EncryptionService("legacy-encryption-key-32-bytes!!")
@@ -1017,7 +1094,12 @@ class TestFullImportExportCycles:
         db_session.delete(account)
         db_session.commit()
 
-        kp_importer = KeePassImportService(db_session, encryption_service, test_user.id, master_password=TEST_MASTER_PASSWORD)
+        kp_importer = KeePassImportService(
+            db_session,
+            encryption_service,
+            test_user.id,
+            master_password=TEST_MASTER_PASSWORD,
+        )
         parsed1 = kp_importer.parse_keepass(kp1)
         kp_importer.import_accounts(parsed1)
 
@@ -1062,7 +1144,12 @@ class TestFullImportExportCycles:
         db_session.delete(account)
         db_session.commit()
 
-        csv_importer = CsvImportService(db_session, encryption_service, test_user.id, master_password=TEST_MASTER_PASSWORD)
+        csv_importer = CsvImportService(
+            db_session,
+            encryption_service,
+            test_user.id,
+            master_password=TEST_MASTER_PASSWORD,
+        )
         parsed1 = csv_importer.parse_csv(csv1)
         csv_importer.import_accounts(parsed1)
 
@@ -1201,7 +1288,12 @@ class TestLargeDatasetRoundTrip:
         db_session.query(Account).delete()
         db_session.commit()
 
-        kp_importer = KeePassImportService(db_session, encryption_service, test_user.id, master_password=TEST_MASTER_PASSWORD)
+        kp_importer = KeePassImportService(
+            db_session,
+            encryption_service,
+            test_user.id,
+            master_password=TEST_MASTER_PASSWORD,
+        )
         parsed = kp_importer.parse_keepass(keepass_xml)
         assert len(parsed) == 100
         stats = kp_importer.import_accounts(parsed)
