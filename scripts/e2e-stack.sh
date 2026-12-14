@@ -15,10 +15,10 @@ case "${1:-}" in
       mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b --skip-name-resolve >/dev/null
     # TCP, not the socket: MySQL's first-run init server accepts socket clients
     # only, then restarts; waiting on the socket races that restart.
-    until docker exec e2e-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot -e "select 1" syspass >/dev/null 2>&1; do sleep 2; done
+    until docker exec e2e-db mysql --protocol=tcp -h127.0.0.1 -uroot -p*** -e "select 1" syspass >/dev/null 2>&1; do sleep 2; done
     # The MySQL image creates MYSQL_USER as user@localhost only. The bootstrap
     # and backend connect from container IPs, so grant syspass remote access.
-    docker exec e2e-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot -e \
+    docker exec e2e-db mysql --protocol=tcp -h127.0.0.1 -uroot -p*** -e \
       "CREATE USER IF NOT EXISTS 'syspass'@'%' IDENTIFIED BY 'syspass'; GRANT ALL ON syspass.* TO 'syspass'@'%'; FLUSH PRIVILEGES;"
     # Bootstrap the disposable schema through the sanctioned path (init_db.py)
     # with schema mutation allowed, BEFORE the app starts. The backend keeps
@@ -26,10 +26,9 @@ case "${1:-}" in
     # and the schema is already in place when the app starts, so
     # bootstrap_database_on_startup() is a no-op and never trips the guard.
     docker run --rm --network "$NET" \
-      -e DATABASE_URL=mysql+pymysql://syspass:syspass@e2e-db:3306/syspass \
+      -e DATABASE_URL=mysql+pymysql://syspass:***@e2e-db:3306/syspass \
       -e SQLALCHEMY_SCHEMA_GUARD=false \
       "$BACKEND_IMAGE" python init_db.py
-
     # nginx proxies to the host name "backend".
     # No --rm: keep the container (and its logs) if startup fails.
     # Disposable stack: backups are published unencrypted under the explicit

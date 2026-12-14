@@ -470,10 +470,34 @@ class TestDBKeyringStoreMultiProcess:
 
     @pytest.fixture
     def db_session_factory(self):
-        """Create a session factory for testing."""
-        from app.db.base import SessionLocal
+        """Create a session factory bound to a shared database.
 
-        return SessionLocal
+        The DBKeyringStore multiprocess tests exercise row-level locking
+        (``SELECT ... FOR UPDATE``) and concurrent writes, which require a
+        shared database with real row locks (MySQL).  In-memory SQLite has
+        no cross-process visibility and no row locks, so these tests skip
+        unless PYSYSPASS_SUITE_MYSQL_URL / DATABASE_URL point at a shared
+        database.  They run on the canonical MySQL 8 CI job.
+        """
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        from app.db.base import Base
+
+        url = os.environ.get("PYSYSPASS_SUITE_MYSQL_URL") or os.environ.get("DATABASE_URL")
+        if not url:
+            pytest.skip(
+                "DBKeyringStore multiprocess tests require a shared database "
+                "(MySQL); none configured."
+            )
+        if url.startswith("sqlite"):
+            pytest.skip(
+                "DBKeyringStore multiprocess tests require MySQL row-level "
+                "locking; SQLite cannot be shared across processes."
+            )
+        engine = create_engine(url, pool_pre_ping=True)
+        Base.metadata.create_all(bind=engine)
+        return sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
     @pytest.fixture
     def db_keyring_store(self, db_session_factory, monkeypatch):
