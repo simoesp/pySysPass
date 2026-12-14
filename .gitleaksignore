@@ -16,3 +16,7 @@
 # SYSPASS_PASSWORD_SALT values, not real credentials.
 a0f5c3c4c21d7d709d84e7537d4f4b58f38047f7:docs/adr/0010-service-accounts-workload-identity-and-automated-credential-retrieval.md:generic-api-key:***
 a0f5c3c4c21d7d709d84e7537d4f4b58f38047f7:docs/adr/0017-configuration-and-secret-management.md:generic-api-key:***
+# Test files with fake/sample passwords, not real credentials:
+6a73221ea4823f5ffd3051c8473b16a2b2e45281:tests/test_bootstrap.py:hashicorp-tf-password:***
+5cecf422f74a42bee4f3bd712305f07f69fb0863:scripts/php-rollback-test.sh:hashicorp-tf-password:***
+299d7293ef33a3895015df6b9a9a:scripts/php-rollback-test.sh:hashicorp-tf-password:***
