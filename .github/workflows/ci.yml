@@ -314,6 +314,7 @@ jobs:
             -e DATABASE_URL -e SQLALCHEMY_SCHEMA_GUARD -e DEBUG=false \
             -e ALLOW_DISPOSABLE_RECOVERY_TEST=yes -e PYTHONPATH=/app \
             -e BACKUP_KEYRING_PATH=/app/config/keyring/backup-keyring.json \
+            -e BACKUP_KEYRING_ALLOW_WORLD_READ=1 \
             pysyspass-recovery:ci python scripts/check-backup-recovery.py
       # The runtime image must stay non-root and free of local state/tooling.
       - name: Verify hardened backend image

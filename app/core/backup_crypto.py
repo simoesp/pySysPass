@@ -37,6 +37,7 @@ KEY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 NONCE_SIZE = 12  # 96-bit, AES-GCM standard
 KEYRING_ENV = "BACKUP_KEYRING_PATH"
 EXCEPTION_ENV = "BACKUP_ALLOW_UNENCRYPTED"
+WORLD_READ_ENV = "BACKUP_KEYRING_ALLOW_WORLD_READ"
 BASE_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_KEYRING_PATHS = (
     Path("/etc/syspass/backup-keyring.json"),
@@ -65,6 +66,16 @@ def exception_allowed() -> bool:
     return os.environ.get(EXCEPTION_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def world_read_allowed() -> bool:
+    """True when CI opted into relaxing the keyring 0400 check (synthetic keyrings only).
+
+    Production keyrings keep ADR-0013's 0400 enforcement; the env var is meant
+    for throwaway, per-run CI keyrings that must be world-readable so a
+    non-root container can read them via bind-mount.
+    """
+    return os.environ.get(WORLD_READ_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _keyring_path(explicit: Optional[str] = None) -> Path:
     candidate = explicit or os.environ.get(KEYRING_ENV)
     if candidate:
@@ -80,6 +91,8 @@ def _keyring_path(explicit: Optional[str] = None) -> Path:
 
 def _check_keyring_permissions(path: Path) -> None:
     if os.name != "posix":
+        return
+    if world_read_allowed():
         return
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
