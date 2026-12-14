@@ -260,6 +260,9 @@ def _reset_mysql_tables() -> None:
 
 def _bootstrap_test_fixtures(db) -> UserGroup:
     """Create the minimum reference rows tests depend on."""
+    from app.models.account import User
+    from app.services.auth_service import get_password_hash
+
     permissions = {key: True for key in ProfilePermissions.model_fields}
     profile = UserProfile(
         id=1,
@@ -270,6 +273,25 @@ def _bootstrap_test_fixtures(db) -> UserGroup:
     db.flush()
     group = UserGroup(id=1, name="Default Group", description="Test group")
     db.add(group)
+    db.flush()
+    # User id=1 is the implicit owner referenced by many fixtures
+    # (ServiceAccount.owner_id, AuthToken.userId, service_auth_tokens.owner_id).
+    # MySQL enforces these FKs (1452) while SQLite does not, so create the
+    # owner row here to keep the canonical MySQL CI job green.
+    owner = User(
+        id=1,
+        name="Bootstrap Owner",
+        username="bootstrap-owner",
+        email="bootstrap@example.com",
+        password=get_password_hash("testpassword").encode("utf-8"),
+        isUserAdmin=True,
+        userGroupId=1,
+        userProfileId=1,
+        hashSalt=b"test-salt",
+        loginCount=0,
+        lastUpdateMPass=0,
+    )
+    db.add(owner)
     db.flush()
     add_reference_rows(db)
     return group

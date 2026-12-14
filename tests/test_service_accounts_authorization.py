@@ -31,27 +31,9 @@ def http_client(db_session):
 
 @pytest.fixture()
 def seeded_service(db_session):
-    from app.models.account import User
-    from app.services.auth_service import get_password_hash
-
-    # owner_id is a FK to User.id; create the owner row first so MySQL's
-    # FK constraint (1452) does not reject the insert.
-    owner = User(
-        id=1,
-        name="Seed Owner",
-        username="seed-owner",
-        email="seed@example.com",
-        password=get_password_hash("testpassword").encode("utf-8"),
-        isUserAdmin=False,
-        userGroupId=1,
-        userProfileId=1,
-        hashSalt=b"test-salt",
-        loginCount=0,
-        lastUpdateMPass=0,
-    )
-    db_session.add(owner)
-    db_session.flush()
-
+    # The _bootstrap_test_fixtures fixture in conftest.py creates User id=1,
+    # which is the owner referenced by ServiceAccount.owner_id and
+    # AuthTokenMetadata.owner_id.  No need to create it here.
     db_session.add_all(
         [
             ServiceAccount(
