@@ -257,25 +257,32 @@ for attempt in {1..30}; do
   fi
   sleep 1
 done
-# First GET the index page to establish a session, then POST the login form
+# First GET the login page to establish a session, then POST the login form.
+# The sysPass 3.x login form has NO `action` attribute: it submits via AJAX to
+# the route declared in `data-route="login/login"` (index.php?r=login/login).
+# The previous "extract the form action" approach always came back empty, so the
+# POST went to index.php and just re-rendered the login page (no "status":0).
 echo "Establishing PHP session..."
 SESSION_TEST=$(curl -s -L -c /tmp/php-cookies.txt "$PHP_UI/index.php")
 echo "Session test response length: ${#SESSION_TEST}"
-# Extract form action from login page (grep -o returns 1 on no match; || true prevents set -e exit)
-FORM_ACTION=$(echo "$SESSION_TEST" | grep -o 'form[^>]*action="[^"]*"' | head -1 | sed 's/.*action="\([^"]*\)".*/\1/' || true)
-echo "Form action: $FORM_ACTION"
-# The login form submits to the form action URL
-LOGIN_URL="$PHP_UI/$FORM_ACTION"
-if [ -z "$FORM_ACTION" ]; then
-  LOGIN_URL="$PHP_UI/index.php"
-fi
+# Extract the AJAX route (data-route) and the per-session security key (sk)
+# rendered as a hidden field. grep -o returns 1 on no match; || true prevents
+# set -e exit. Fall back to the known sysPass route if extraction fails.
+LOGIN_ROUTE=$(echo "$SESSION_TEST" | grep -o 'data-route="[^"]*"' | head -1 | sed 's/.*data-route="\([^"]*\)".*/\1/' || true)
+LOGIN_URL="$PHP_UI/index.php?r=${LOGIN_ROUTE:-login/login}"
+SK=$(echo "$SESSION_TEST" | grep -o 'name="sk" value="[^"]*"' | head -1 | sed 's/.*value="\([^"]*\)".*/\1/' || true)
 echo "Login URL: $LOGIN_URL"
+# Field names must match the form: user / pass / mpass (master password) plus
+# the hidden login=1 and isAjax=1. `sk` is the session security key; the session
+# cookie binds it to this curl session, so echo it back for checkSecurityToken.
 PHP_LOGIN=$(curl -s -L -b /tmp/php-cookies.txt -c /tmp/php-cookies.txt -X POST \
   "$LOGIN_URL" \
   --data-urlencode "user=phpadmin" \
   --data-urlencode "pass=PhpAdmin-Pass-2026" \
-  --data-urlencode "masterpassword=Php-Master-Pass-2026" \
-  --data-urlencode "isAjax=1")
+  --data-urlencode "mpass=Php-Master-Pass-2026" \
+  --data-urlencode "login=1" \
+  --data-urlencode "isAjax=1" \
+  ${SK:+--data-urlencode "sk=$SK"})
 echo "PHP login response: $PHP_LOGIN"
 echo "$PHP_LOGIN" | grep -q '"status":0' || { echo "PHP login FAILED" >&2; exit 1; }
 echo "PHP login SUCCESS"
