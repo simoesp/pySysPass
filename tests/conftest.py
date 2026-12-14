@@ -277,22 +277,25 @@ def _bootstrap_test_fixtures(db) -> UserGroup:
     # User id=1 is the implicit owner referenced by many fixtures
     # (ServiceAccount.owner_id, AuthToken.userId, service_auth_tokens.owner_id).
     # MySQL enforces these FKs (1452) while SQLite does not, so create the
-    # owner row here to keep the canonical MySQL CI job green.
-    owner = User(
-        id=1,
-        name="Bootstrap Owner",
-        username="bootstrap-owner",
-        email="bootstrap@example.com",
-        password=get_password_hash("testpassword").encode("utf-8"),
-        isUserAdmin=True,
-        userGroupId=1,
-        userProfileId=1,
-        hashSalt=b"test-salt",
-        loginCount=0,
-        lastUpdateMPass=0,
-    )
-    db.add(owner)
-    db.flush()
+    # owner row here only for MySQL to keep the canonical MySQL CI job green.
+    # On SQLite the extra row breaks tests that count users or assume a clean
+    # user table (e.g. test_get_users expects 3, test_install_flow expects 409).
+    if SUITE_MYSQL_URL:
+        owner = User(
+            id=1,
+            name="Bootstrap Owner",
+            username="bootstrap-owner",
+            email="bootstrap@example.com",
+            password=get_password_hash("testpassword").encode("utf-8"),
+            isUserAdmin=True,
+            userGroupId=1,
+            userProfileId=1,
+            hashSalt=b"test-salt",
+            loginCount=0,
+            lastUpdateMPass=0,
+        )
+        db.add(owner)
+        db.flush()
     add_reference_rows(db)
     return group
 
