@@ -261,8 +261,8 @@ done
 echo "Establishing PHP session..."
 SESSION_TEST=$(curl -s -L -c /tmp/php-cookies.txt "$PHP_UI/index.php")
 echo "Session test response length: ${#SESSION_TEST}"
-# Extract form action from login page
-FORM_ACTION=$(echo "$SESSION_TEST" | grep -o 'form[^>]*action="[^"]*"' | head -1 | sed 's/.*action="\([^"]*\)".*/\1/')
+# Extract form action from login page (grep -o returns 1 on no match; || true prevents set -e exit)
+FORM_ACTION=$(echo "$SESSION_TEST" | grep -o 'form[^>]*action="[^"]*"' | head -1 | sed 's/.*action="\([^"]*\)".*/\1/' || true)
 echo "Form action: $FORM_ACTION"
 # The login form submits to the form action URL
 LOGIN_URL="$PHP_UI/$FORM_ACTION"
@@ -294,3 +294,4 @@ docker exec interop-db mysql --protocol=tcp -h127.0.0.1 -uroot -proot syspass -e
 "
 
 echo "=== PHP Rollback Compatibility Test PASSED ==="
+exit 0
