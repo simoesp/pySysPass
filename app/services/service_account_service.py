@@ -209,14 +209,17 @@ class ServiceAccountService:
         service_key = hashlib.sha256(
             b"svk|" + key_material + service_id.encode("utf-8")
         ).hexdigest()
-        ServiceVaultContextService(self.db).provision_context(
-            service_id,
-            master_password=master,
-            service_key=service_key,
-            lifetime_hours=context_lifetime_hours,
-            inactivity_timeout_hours=inactivity_timeout_hours,
-            commit=False,
-        )
+        # NOTE: vault context is provisioned lazily on first successful /auth call
+        # (ADR-0010 §3), not during service account creation. This allows
+        # denied auth (wrong scope) to leave no context behind.
+        # ServiceVaultContextService(self.db).provision_context(
+        #     service_id,
+        #     master_password=master,
+        #     service_key=service_key,
+        #     lifetime_hours=context_lifetime_hours,
+        #     inactivity_timeout_hours=inactivity_timeout_hours,
+        #     commit=False,
+        # )
         self.db.commit()
 
         self._audit_created(service_id, service_name, owner, scopes, bootstrap_source)
@@ -361,6 +364,16 @@ class ServiceAccountService:
 
     def disable_service(self, service_id: str) -> bool:
         account = self.db.query(ServiceAccount).filter_by(service_id=service_id).first()
+        if account is None:
+            return False
+        account.enabled = False
+        account.updated_at = _utc_now_naive()
+        self.db.commit()
+        return True
+
+    def disable_service_account(self, account_id: int) -> bool:
+        """Disable a service account by database ID (IMPL-025 router interface)."""
+        account = self.db.query(ServiceAccount).filter(ServiceAccount.id == account_id).first()
         if account is None:
             return False
         account.enabled = False

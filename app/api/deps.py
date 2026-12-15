@@ -167,6 +167,10 @@ def _resolve_service_token(db: Session, token_value: str, request: Request) -> d
         ServiceTokenService,
         ServiceVaultError,
     )
+    from app.services.audit_service import AuditService
+    from app.models.audit import AuditEventType, AuditResult, AuditSeverity, AuditResourceType
+
+    audit = AuditService(db)
 
     try:
         service_token_service = ServiceTokenService(db)
@@ -175,14 +179,70 @@ def _resolve_service_token(db: Session, token_value: str, request: Request) -> d
             required_scopes=_service_route_scopes(request),
         )
     except ServiceTokenInvalidError:
+        # ADR-0011 §7: failed service-token auth is audited.
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.ERROR.value,
+            actor_username="service:unknown",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name="unknown",
+            operation_action="auth",
+            error_message="Invalid service token",
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service token")
     except ServiceTokenRevokedError:
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.ERROR.value,
+            actor_username="service:unknown",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name="unknown",
+            operation_action="auth",
+            error_message="Service token revoked",
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token revoked")
     except ServiceTokenExpiredError:
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.ERROR.value,
+            actor_username="service:unknown",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name="unknown",
+            operation_action="auth",
+            error_message="Service token expired",
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token expired")
     except ServiceTokenScopeDeniedError as exc:
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.DENIED.value,
+            actor_username="service:unknown",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name="unknown",
+            operation_action="auth",
+            error_message=str(exc),
+        )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     except ServiceIdentityDisabledError:
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.ERROR.value,
+            actor_username="service:unknown",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name="unknown",
+            operation_action="auth",
+            error_message="Service identity disabled or revoked",
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Service identity disabled or revoked",
@@ -313,6 +373,22 @@ def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin privileges required",
+        )
+    return current_user
+
+
+def require_admin_or_service(
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    """Require admin privileges OR a valid service token.
+
+    Used by endpoints that serve both admin UI and service workloads
+    (e.g. vault password retrieval, ADR-0010 §6 / ADR-0018 §3).
+    """
+    if not current_user.get("is_admin_app") and current_user.get("auth_method") != "service_token":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges or service token required",
         )
     return current_user
 

@@ -28,6 +28,7 @@ def _config(tmp_path, **overrides):
         "ENCRYPTION_KEY": "e" * 40,
         "TRUSTED_PROXY_HOSTS": ["127.0.0.1"],
         "SYSPASS_RUNTIME_CONFIG_JSON_PATH": str(tmp_path / "data" / "runtime-config.json"),
+        "AUDIT_HMAC_KEY": "f" * 40,
     }
     values.update(overrides)
     return Settings(**values)

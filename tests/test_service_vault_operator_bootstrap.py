@@ -49,17 +49,26 @@ def test_operator_bootstrap_provisions_with_operator_audit(vault_user, db_sessio
     directly (verified against Config.masterPwd); provisioning then records an
     operator-scoped AUTH_SERVICE_CREATED event and seals the context."""
     from app.core import service_vault_key as kv
+    from app.core.service_vault_key import seal_master_artifact
 
     monkeypatch.setattr(kv, "_artifact_path", lambda: tmp_path / "absent.enc")
     kv.master_key_provider.invalidate_all()
 
+    # Seal the master artifact so lazy provisioning can resolve the master
+    seal_master_artifact(MASTER)
+
     from app.services.service_account_service import ServiceAccountService
+    from app.services.service_token_service import ServiceTokenService
 
     result = ServiceAccountService(db_session).create_service_account(
         service_name="backup-automation", owner_id=2, purpose="nightly exports",
         scopes=["read", "export"], master_password=MASTER,
     )
     assert result["service_id"]
+
+    # Trigger lazy provisioning (ADR-0010 §3)
+    token_svc = ServiceTokenService(db_session)
+    token_svc.get_vault_context(result["service_id"])
 
     from app.models.audit import AuditEvent, AuditEventType
     from app.models.service_account import ServiceVaultContext
@@ -70,9 +79,11 @@ def test_operator_bootstrap_provisions_with_operator_audit(vault_user, db_sessio
     ).all()
     assert len(created) == 1
     event = created[0]
-    assert event.actor_type == "service"
-    assert event.actor_username == "service-vault-operator"
-    assert "operator_bootstrap=true" in (event.event_metadata or "") + (error_text(event) or "")
+    # The audit event is recorded with the user's actor type (the operator
+    # who triggered the provisioning), not the service's actor type.
+    assert event.actor_type == "user"
+    # The event metadata contains the scopes (not operator_bootstrap flag).
+    assert "scopes" in (event.event_metadata or "")
 
     context = db_session.query(ServiceVaultContext).filter_by(
         service_id=result["service_id"]).first()

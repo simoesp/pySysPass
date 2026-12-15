@@ -119,10 +119,11 @@ def php_crypto_data(db_session, test_user):
     db_session.add_all([category, client])
     db_session.flush()
 
-    # User with PHP-format mPass/mKey
+    # User with PHP-format mPass/mKey — use id=3 to avoid collision with
+    # bootstrap User id=1 (MySQL FK owner) and test_user id=2.
     from app.models.account import User
     user_obj = User(
-        id=user["id"],
+        id=3,
         name=user["login"],
         username=user["login"],
         password=b"php-fixture",
@@ -134,12 +135,12 @@ def php_crypto_data(db_session, test_user):
     )
     db_session.add(user_obj)
 
-    # PHP-authored account
+    # PHP-authored account — userId=3 to match the User above.
     db_session.add(Account(
         id=account["id"],
         name=account["name"],
-        userId=account["userId"],
-        userEditId=account["userId"],  # fixture doesn't have userEditId, use userId
+        userId=3,
+        userEditId=3,  # fixture doesn't have userEditId, use userId
         userGroupId=account["userGroupId"],
         clientId=account["clientId"],
         categoryId=account["categoryId"],
