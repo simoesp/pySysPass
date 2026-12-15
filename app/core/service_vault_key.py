@@ -44,7 +44,7 @@ from app.core.service_vault_crypto import (
     encrypt_service_vault_context,
 )
 from app.core.service_vault_keyring import (
-    ServiceVaultKeyMissing,
+    ServiceVaultKeyMissingError,
     current_master_key,
 )
 
@@ -100,7 +100,7 @@ def _unseal(blob: bytes) -> Optional[str]:
         _, master_key = current_master_key()
         key_b64 = base64.b64encode(master_key).decode("ascii")
         payload = decrypt_service_vault_context(blob, SERVICE_VAULT_KEY_INFO, key=key_b64)
-    except (ServiceVaultContextDecryptError, ServiceVaultKeyMissing, Exception):
+    except (ServiceVaultContextDecryptError, ServiceVaultKeyMissingError, Exception):
         return None
     value = payload.get("master_password")
     return value if isinstance(value, str) and value else None
@@ -144,7 +144,7 @@ class MasterKeyProvider:
             return
         try:
             sealed = _seal(master)
-        except ServiceVaultKeyMissing:
+        except ServiceVaultKeyMissingError:
             return
         payload = {
             "latest": {

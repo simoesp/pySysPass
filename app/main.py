@@ -3,7 +3,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-from app.core.config import settings, validate_production_settings
+from app.core.config import settings, validate_production_settings, _is_adopted_install
 from app.core.runtime_json_config import load_runtime_json_config
 from app.db.bootstrap import bootstrap_database_on_startup
 from app.db import base as db_base

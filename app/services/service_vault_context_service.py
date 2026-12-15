@@ -35,7 +35,7 @@ from app.core.service_vault_crypto import (
     resolve_service_vault_key,
 )
 from app.core.service_vault_keyring import (
-    ServiceVaultKeyMissing,
+    ServiceVaultKeyMissingError,
     delete_service_dek,
 )
 from app.models.service_account import (
@@ -370,7 +370,7 @@ class ServiceVaultContextService:
         # Delete the service DEK from the keyring
         try:
             delete_service_dek(service_id)
-        except ServiceVaultKeyMissing:
+        except ServiceVaultKeyMissingError:
             pass  # DEK already gone or keyring not initialized
 
         return True

@@ -37,8 +37,8 @@ import json
 import sys
 
 from app.core.service_vault_keyring import (
-    ServiceVaultKeyMissing,
-    ServiceVaultKeyUnreadable,
+    ServiceVaultKeyMissingError,
+    ServiceVaultKeyUnreadableError,
     ServiceVaultKeyringError,
     cli_status,
     init_keyring,
@@ -120,10 +120,10 @@ def main(argv=None) -> int:
             result = delete_service_dek(args.service_id, keyring_path=args.keyring_path)
             print(json.dumps({"deleted": result}))
             return 0
-    except ServiceVaultKeyUnreadable as exc:
+    except ServiceVaultKeyUnreadableError as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 1
-    except ServiceVaultKeyMissing as exc:
+    except ServiceVaultKeyMissingError as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 1
     except ServiceVaultKeyringError as exc:
