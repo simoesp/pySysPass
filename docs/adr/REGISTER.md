@@ -170,12 +170,12 @@ This register tracks all Architectural Decision Records for pySysPass.
 ### ADR-0015: Deployment Architecture and Infrastructure Requirements
 - **Status:** Active
 - **Decision:** Multi-profile deployment (dev, standalone, compose, external DB, Portainer) with HA as opt-in; simple self-hosted without mandatory Redis/K8s; target native OpenShift compatibility via UBI base image; server-side sessions per ADR-0009
-- **Implementation:** Partially implemented - Docker Compose, Podman, external DB, Portainer verified; Kubernetes/OpenShift/HA proposed
-- **Verification:** Partially verified - container security, health checks, bootstrap locking, proxy trust verified; HA, K8s, OpenShift not verified
+- **Implementation:** Partially implemented - Docker Compose, Podman, external DB, Portainer verified; OpenShift manifests + UBI image implemented (arbitrary UID verified 10001/65534, read-only rootfs); Kubernetes/OpenShift cluster drill pending; HA proposed
+- **Verification:** Partially verified - container security, health checks, bootstrap locking, proxy trust, UBI image + OpenShift restricted-SCC deployment verified by manual drill (IMPL-037, CI `ubi-image` job added); HA, K8s cluster drill, SELinux not verified
 - **Dependencies:** ADR-0003, ADR-0008, ADR-0009, ADR-0010, ADR-0011, ADR-0013, ADR-0014
 - **Outstanding Decisions:**
   - Kubernetes manifests and Helm chart
-  - UBI base image for native arbitrary UID
+  - UBI base image for native arbitrary UID (Decision 3: Implemented YES — `Dockerfile.ubi` built and verified; Tested NO pending cluster drill)
   - Database-backed session storage (ADR-0009 target)
   - Graceful shutdown handling
   - Rolling upgrade procedures
