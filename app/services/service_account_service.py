@@ -31,7 +31,7 @@ from app.core.service_vault_crypto import (
     resolve_service_vault_key,
 )
 from app.core.service_vault_keyring import (
-    ServiceVaultKeyMissing,
+    ServiceVaultKeyMissingError,
     provision_service_dek,
 )
 from app.models.account import User
@@ -199,7 +199,7 @@ class ServiceAccountService:
         if _keyring_active():
             try:
                 provision_service_dek(service_id)
-            except ServiceVaultKeyMissing:
+            except ServiceVaultKeyMissingError:
                 raise ServiceAccountError(
                     "cannot provision service DEK: service vault keyring not initialized"
                 )
