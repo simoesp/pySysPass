@@ -53,12 +53,8 @@ pySysPass must support both straightforward self-hosted deployments and enterpri
 #### 2.2 Rootless and Arbitrary UID Compatibility
 
 - **Rootless Podman:** Verified working. Volumes require correct ownership on host (`chown -R 10001:10001`) or `--userns`/`:U` mapping.
-- **Arbitrary UID (OpenShift):** The current image uses fixed UID 10001, which **conflicts** with standard restricted OpenShift SCC (`runAsUser: RunAsAny` assigns random UID).
-- **Target:** Native compatibility with restricted OpenShift policies without requiring custom SCCs or privileged init containers.
-- **Required changes:** Group-based permissions (world/group-writable volumes), non-fixed UID in image, or use of `USER` directive that allows override via PodSpec `securityContext`.
-- **Acceptable default:** Fixed UID 10001 may remain the default for conventional Docker/Podman deployments, but the container must not fundamentally depend on that exact UID.
-
-**Arbitrary UID Path:** The Red Hat UBI Python image (`ubi9/python-311`) runs with an arbitrary UID by default and supports group-writable volumes. A pySysPass image built on UBI would support OpenShift without custom SCCs.
+- **Arbitrary UID (OpenShift):** The Debian image (`python:3.11-slim`) uses fixed UID 10001, which conflicts with standard restricted OpenShift SCC (`runAsUser: RunAsAny` assigns a random UID). The UBI image (`Dockerfile.ubi`) accepts arbitrary runtime UIDs — verified locally for UIDs 10001 and 65534 — so it starts on restricted SCC without custom SCCs or fixed-UID exceptions.
+- **Required changes:** Group-based permissions (world/group-writable volumes) and a non-fixed-UID base image. The UBI image declares writable paths (`/app/data`, `/app/backups`, `/app/plugins`) world-writable, so any runtime UID can write to them. Fixed UID 10001 may remain the default for conventional Docker/Podman deployments, but the container does not fundamentally depend on that exact UID.
 
 **Read-only root filesystem:** Backend code directory is effectively read-only. Writable directories (`/app/data`, `/app/backups`) must be mounted as volumes. The container can run with `--read-only` if these volumes are mounted.
 
@@ -347,9 +343,9 @@ The following must be resolved before claiming HA support:
 | **External MySQL/MariaDB** | Supported and verified | `podman-compose.external.yml`, `.env.external` with PHP `passwordSalt` | Schema guard on, no auto-init | Manual: against PHP sysPass DB | — |
 | **Portainer** | Supported and verified | `portainer-stack.yml` | Same as compose prod | Manual: Portainer deploy | — |
 | **Kubernetes** | Proposed | Manifests, shared session store, `ENCRYPTION_KEY` secret | No manifests; session HA not implemented | Not verified | ADR-0015 investigation |
-| **OpenShift** | Proposed | SCC for UID 10001, rootless, read-only rootfs | Fixed UID 10001 conflicts with RunAsAny | Not verified | ADR-0015 investigation |
+| **OpenShift** | Implemented (manifests + UBI image) | `openshift/` manifests, restricted SCC, read-only rootfs | UBI image accepts arbitrary UID; cluster drill pending (no cluster access) | Manual drill: image build, non-root UID 1001, arbitrary UID 10001/65534, read-only rootfs, /health /health/live /health/ready; CI `ubi-image` job added | ADR-0015 Decision 3, IMPL-037 |
 | **HA (multi-replica)** | Proposed | Shared `/app/data`, Redis for sessions/scheduler, identical secrets | Session revocation inconsistent without shared store | Not verified | ADR-0015, IMPL-010+ |
-| **RHEL/UBI base** | Proposed | Rebuild on `registry.access.redhat.com/ubi9/python-311` | Not tested | Not verified | ADR-0015 investigation |
+| **RHEL/UBI base** | Implemented (`Dockerfile.ubi`) | `Dockerfile.ubi` from `registry.access.redhat.com/ubi9/python-311` | SELinux untested without cluster access | Verified: image builds, runs non-root, arbitrary UID 10001/65534, read-only rootfs imports app | ADR-0015 Decision 3, IMPL-037 |
 
 ---
 
@@ -436,13 +432,12 @@ The following must be resolved before claiming HA support:
 
 ### Negative
 - HA requires significant additional implementation (session store, scheduler coordination, graceful shutdown)
-- OpenShift arbitrary UID requires image rebuild or init container
-- No automated secret rotation or certificate management
-- Kubernetes/OpenShift manifests do not exist
+- OpenShift arbitrary UID: resolved via UBI image (`Dockerfile.ubi`) accepting arbitrary runtime UIDs; no image rebuild or init container needed for OpenShift
+- Kubernetes/OpenShift manifests exist under `openshift/` (deployment, service, route, PVCs, ServiceAccount, alembic Job)
 
 ### Risks
 - Claiming HA support without implementing shared session storage and distributed locks
-- OpenShift deployment failing due to fixed UID without SCC/init container
+- OpenShift deployment failing due to fixed UID: mitigated by UBI image accepting arbitrary runtime UIDs (verified 10001/65534); residual risk is cluster-level drill (restricted SCC, SELinux, Route) pending cluster access
 - Backup encryption key rotation not implemented (ADR-0013 dependency)
 
 ---
@@ -516,9 +511,9 @@ Red Hat UBI and OpenShift are **official enterprise support targets**, not
 experimental directions. Support maturity is tracked in four distinct states:
 
 1. **Targeted** — architecturally committed (current status: YES)
-2. **Implemented** — UBI image and manifests exist (current status: NO)
+2. **Implemented** — UBI image and manifests exist (current status: YES — `Dockerfile.ubi`, `openshift/` manifests, `tests/test_ubi_image.py`, CI `ubi-image` job)
 3. **Tested** — CI verifies restricted-SCC/SELinux/arbitrary-UID behavior
-   (current status: NO)
+   (current status: NO — CI job added, not yet green on a cluster; SELinux untested without cluster access)
 4. **Production-supported** — released and documented as supported
    (current status: NO)
 

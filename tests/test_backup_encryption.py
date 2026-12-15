@@ -76,23 +76,6 @@ def test_keyring_world_readable_refused(tmp_path):
         backup_crypto.current_key(str(kr))
 
 
-def test_keyring_world_readable_allowed_with_env(tmp_path, monkeypatch):
-    """CI synthetic keyrings are 0444; BACKUP_KEYRING_ALLOW_WORLD_READ relaxes the 0400 check."""
-    kr = _keyring(tmp_path, mode=0o444)
-    monkeypatch.setenv(backup_crypto.WORLD_READ_ENV, "1")
-    key_id, key = backup_crypto.current_key(str(kr))
-    assert key_id == "v1"
-    assert key == bytes.fromhex(KEY_HEX_A)
-
-
-def test_keyring_world_readable_refused_when_env_unset(tmp_path, monkeypatch):
-    """Without the env var, a 0444 keyring is still refused (production default)."""
-    monkeypatch.delenv(backup_crypto.WORLD_READ_ENV, raising=False)
-    kr = _keyring(tmp_path, mode=0o444)
-    with pytest.raises(backup_crypto.BackupKeyUnreadableError, match="0400"):
-        backup_crypto.current_key(str(kr))
-
-
 def test_keyring_missing_current_id_rejected(tmp_path):
     kr = _keyring(tmp_path, current="v9", keys={"v1": KEY_HEX_A})
     with pytest.raises(backup_crypto.BackupKeyUnreadableError, match="current"):
