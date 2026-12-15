@@ -32,6 +32,7 @@ from app.services.import_export_service import CsvImportService
 from tests.account_refs import TEST_MASTER_PASSWORD
 
 MYSQL_URL = os.environ.get("PYSYSPASS_MYSQL_TEST_URL")
+USE_EXISTING_DB = os.environ.get("PYSYSPASS_MYSQL_USE_EXISTING_DB", "0") == "1"
 
 pytestmark = pytest.mark.skipif(
     not MYSQL_URL, reason="PYSYSPASS_MYSQL_TEST_URL not set (disposable MySQL server required)"
@@ -41,19 +42,29 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def mysql_engine():
     server_url = make_url(MYSQL_URL)
-    database = f"pysyspass_test_{secrets.token_hex(4)}"
-    admin = create_engine(server_url.set(database=None))
-    with admin.begin() as conn:
-        conn.execute(text(f"CREATE DATABASE `{database}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"))
-    engine = create_engine(server_url.set(database=database))
-    try:
-        assert bootstrap_database(engine) is True
-        yield engine
-    finally:
-        engine.dispose()
+    if USE_EXISTING_DB:
+        # Use existing database (no CREATE DATABASE privilege)
+        engine = create_engine(server_url)
+        try:
+            bootstrap_database(engine)  # Returns True if applied, False if already exists
+            yield engine
+        finally:
+            engine.dispose()
+    else:
+        # Original behavior: create disposable database
+        database = f"pysyspass_test_{secrets.token_hex(4)}"
+        admin = create_engine(server_url.set(database=None))
         with admin.begin() as conn:
-            conn.execute(text(f"DROP DATABASE IF EXISTS `{database}`"))
-        admin.dispose()
+            conn.execute(text(f"CREATE DATABASE `{database}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"))
+        engine = create_engine(server_url.set(database=database))
+        try:
+            assert bootstrap_database(engine) is True
+            yield engine
+        finally:
+            engine.dispose()
+            with admin.begin() as conn:
+                conn.execute(text(f"DROP DATABASE IF EXISTS `{database}`"))
+            admin.dispose()
 
 
 @pytest.fixture()
