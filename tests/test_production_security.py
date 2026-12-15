@@ -37,7 +37,8 @@ def test_forwarded_addresses_only_apply_to_trusted_peer(peer, expected):
 
 @pytest.fixture
 def production_environment(monkeypatch):
-    for key in ("DATABASE_URL", "SECRET_KEY", "ENCRYPTION_KEY", "DEBUG", "TRUSTED_PROXY_HOSTS"):
+    for key in ("DATABASE_URL", "SECRET_KEY", "ENCRYPTION_KEY", "DEBUG", "TRUSTED_PROXY_HOSTS",
+                "SERVICE_VAULT_KEY", "SYSPASS_PASSWORD_SALT"):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -61,7 +62,8 @@ def test_production_accepts_effective_dotenv_secrets(production_environment, tmp
     env = tmp_path / ".env"
     env.write_text("DEBUG=false\nDATABASE_URL=sqlite://\nSECRET_KEY=" + "a" * 64
                    + "\nENCRYPTION_KEY=" + "b" * 64 + "\nSYSPASS_PASSWORD_SALT=salt-value\n"
-                   + "SERVICE_VAULT_KEY=" + "c" * 64 + "\n")
+                   + "SERVICE_VAULT_KEY=" + "c" * 64 + "\n"
+                   + "AUDIT_HMAC_KEY=" + "d" * 64 + "\n")
     validate_production_settings(Settings(_env_file=str(env)))
 
 

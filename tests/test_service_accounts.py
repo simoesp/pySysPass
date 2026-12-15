@@ -252,11 +252,12 @@ class TestServiceAccountRouter:
 
     def test_authenticate_service_token_requires_service_token(self, client, mock_service_user):
         """Test authenticating with a service token."""
-        from app.api.deps import require_service_token
+        from app.api.deps import require_service_token, get_db
         from app.api.v1.service_accounts import get_service_token_service
         from app.main import app
 
         app.dependency_overrides[require_service_token] = lambda: mock_service_user
+        app.dependency_overrides[get_db] = lambda: MagicMock()
 
         mock_svc = MagicMock()
         mock_svc.get_vault_context.return_value = {
@@ -338,15 +339,15 @@ class TestServiceAccountRouter:
             app.dependency_overrides.clear()
 
     def test_get_vault_password_requires_admin(self, client, mock_admin_user):
-        """Test getting vault password requires admin."""
-        from app.api.deps import require_admin
+        """Test getting vault password requires admin or service token."""
+        from app.api.deps import require_admin_or_service
         from app.api.v1.service_accounts import (
             get_service_vault_service,
             get_service_account_service,
         )
         from app.main import app
 
-        app.dependency_overrides[require_admin] = lambda: mock_admin_user
+        app.dependency_overrides[require_admin_or_service] = lambda: mock_admin_user
 
         mock_sa = MagicMock()
         mock_sa.get_service_account.return_value = MagicMock(service_id="svc_test123")
@@ -365,14 +366,14 @@ class TestServiceAccountRouter:
 
     def test_get_vault_password_not_found(self, client, mock_admin_user):
         """Test getting vault password for non-existent account returns 404."""
-        from app.api.deps import require_admin, get_db
+        from app.api.deps import require_admin_or_service, get_db
         from app.api.v1.service_accounts import (
             get_service_vault_service,
             get_service_account_service,
         )
         from app.main import app
 
-        app.dependency_overrides[require_admin] = lambda: mock_admin_user
+        app.dependency_overrides[require_admin_or_service] = lambda: mock_admin_user
 
         mock_sa = MagicMock()
         mock_sa.get_service_account.return_value = None

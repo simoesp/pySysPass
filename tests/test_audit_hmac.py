@@ -1,41 +1,39 @@
+"""Tests for AUDIT_HMAC_KEY validation in production settings."""
+import pytest
 from app.core.config import Settings, validate_production_settings
-import os
 
-# Set all required env vars for production validation
-os.environ["DATABASE_URL"] = "sqlite:///:memory:"
-os.environ["SECRET_KEY"] = "a" * 64
-os.environ["ENCRYPTION_KEY"] = "b" * 64
-os.environ["SYSPASS_PASSWORD_SALT"] = "salt-value"
-os.environ["SERVICE_VAULT_KEY"] = "vault-key"
 
-# Test 1: Settings with AUDIT_HMAC_KEY set should pass validation
-try:
-    validate_production_settings(Settings(AUDIT_HMAC_KEY="a"*64))
-    print('Test 1 PASS: validate_production_settings passed with AUDIT_HMAC_KEY set')
-except RuntimeError as e:
-    print(f'Test 1 FAIL: validate_production_settings raised RuntimeError: {e}')
+@pytest.fixture(autouse=True)
+def production_env(monkeypatch):
+    """Set up production environment variables for this test module."""
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
+    monkeypatch.setenv("SECRET_KEY", "a" * 64)
+    monkeypatch.setenv("ENCRYPTION_KEY", "b" * 64)
+    monkeypatch.setenv("SYSPASS_PASSWORD_SALT", "salt-value")
+    monkeypatch.setenv("SERVICE_VAULT_KEY", "v" * 64)
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "a" * 64)
 
-# Test 2: validate_production_settings should reject when AUDIT_HMAC_KEY is None
-try:
-    validate_production_settings(Settings())
-    print('Test 2 FAIL: validate_production_settings should have raised RuntimeError')
-except RuntimeError as e:
-    err_msg = str(e)
-    if 'AUDIT_HMAC_KEY must be configured' in err_msg:
-        print('Test 2 PASS: validate_production_settings correctly requires AUDIT_HMAC_KEY')
-    else:
-        print(f'Test 2: RuntimeError raised but AUDIT_HMAC_KEY check not in message: {err_msg}')
 
-# Test 3: Settings without AUDIT_HMAC_KEY can still be created (optional field)
-try:
+def test_validate_production_settings_passes_with_audit_hmac_key():
+    """Settings with AUDIT_HMAC_KEY set should pass validation."""
+    validate_production_settings(Settings(AUDIT_HMAC_KEY="a" * 64))
+
+
+def test_validate_production_settings_rejects_without_audit_hmac_key(monkeypatch):
+    """validate_production_settings should reject when AUDIT_HMAC_KEY is None."""
+    monkeypatch.delenv("AUDIT_HMAC_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="AUDIT_HMAC_KEY must be explicitly configured"):
+        validate_production_settings(Settings())
+
+
+def test_settings_can_be_created_without_audit_hmac_key(monkeypatch):
+    """Settings without AUDIT_HMAC_KEY can still be created (optional field)."""
+    monkeypatch.delenv("AUDIT_HMAC_KEY", raising=False)
     s = Settings()
-    print(f'Test 3 PASS: Settings created without AUDIT_HMAC_KEY. AUDIT_HMAC_KEY = {s.AUDIT_HMAC_KEY}')
-except Exception as e:
-    print(f'Test 3 FAIL: {e}')
+    assert s.AUDIT_HMAC_KEY is None
 
-# Test 4: Settings with AUDIT_HMAC_KEY
-try:
+
+def test_settings_with_audit_hmac_key():
+    """Settings with AUDIT_HMAC_KEY."""
     s = Settings(AUDIT_HMAC_KEY="my-audit-hmac-key")
-    print(f'Test 4 PASS: Settings with AUDIT_HMAC_KEY = {s.AUDIT_HMAC_KEY}')
-except Exception as e:
-    print(f"Test 4 FAIL: {e}")
+    assert s.AUDIT_HMAC_KEY == "my-audit-hmac-key"

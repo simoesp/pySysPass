@@ -262,6 +262,40 @@ class ServiceTokenService:
                 )
         vault_service = ServiceVaultContextService(self.db)
         context_row = vault_service.get_valid_context(service_id, renew=True)
+        if context_row is None:
+            # Lazy provisioning: create the context on first successful /auth call.
+            # This allows denied auth (wrong scope) to leave no context behind.
+            import hashlib
+            from app.core.service_vault_crypto import resolve_service_vault_key
+            from app.services.service_account_service import ServiceAccountService
+
+            account = self.db.query(ServiceAccount).filter_by(service_id=service_id).first()
+            if account is None:
+                raise ServiceVaultError(f"unknown service '{service_id}'")
+            owner = self.db.get(User, account.owner_id)
+            if owner is None:
+                raise ServiceVaultError(f"owner user {account.owner_id} not found")
+            # Use ServiceAccountService to resolve the master password
+            sa_service = ServiceAccountService(self.db)
+            master = sa_service._resolve_master(owner, None)
+            if master is None:
+                raise ServiceVaultError(
+                    f"cannot resolve owner master password for service {service_id}"
+                )
+            key_material = resolve_service_vault_key()
+            service_key = hashlib.sha256(
+                b"svk|" + key_material + service_id.encode("utf-8")
+            ).hexdigest()
+            context_row = vault_service.provision_context(
+                service_id,
+                master_password=master,
+                service_key=service_key,
+                lifetime_hours=float(account.context_lifetime_hours),
+                inactivity_timeout_hours=float(account.inactivity_timeout_hours),
+                commit=True,
+            )
+            if context_row is None:
+                raise ServiceVaultError(f"failed to provision vault context for {service_id}")
         try:
             payload = decrypt_service_vault_context(
                 bytes(context_row.encrypted_context), bytes(context_row.encrypted_with_key)

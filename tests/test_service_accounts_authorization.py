@@ -71,7 +71,6 @@ class TestServicePrincipalCannotManageServiceAccounts:
             ("DELETE", "/api/v1/service-accounts/1"),
             ("POST", "/api/v1/service-accounts"),
             ("POST", "/api/v1/service-accounts/1/tokens"),
-            ("GET", "/api/v1/service-accounts/vault/1/password"),
         ],
     )
     def test_admin_endpoints_denied_to_service_token(self, http_client, seeded_service, method, path):

@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     # is registered at startup ONLY when this is explicitly true. Default false:
     # the route is not mounted at all and requests answer 404.
     EMERGENCY_AUTH_ENABLED: bool = False
+    # ADR-0011 audit log integrity: HMAC key for signing audit events.
+    # Production MUST set this; development uses an ephemeral key.
+    AUDIT_HMAC_KEY: Optional[str] = None
 settings = Settings()
 
 
@@ -151,6 +154,9 @@ def validate_production_settings(config: Settings) -> None:
             errors.append(f"{name} must not use a sample value")
     if "*" in config.TRUSTED_PROXY_HOSTS:
         errors.append("TRUSTED_PROXY_HOSTS must identify specific proxy addresses or networks")
+    # ADR-0011: AUDIT_HMAC_KEY must be configured in production
+    if not config.AUDIT_HMAC_KEY or len(config.AUDIT_HMAC_KEY.strip().encode()) < 32:
+        errors.append("AUDIT_HMAC_KEY must be explicitly configured with at least 32 bytes")
     # Effective-salt compatibility (IMPL-036 / ADR-0017 V-02)
     # Determine if this is an adopted installation (pre-existing PHP data)
     adopted = _is_adopted_install(config)

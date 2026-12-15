@@ -105,6 +105,27 @@ def service_account_data():
     }
 
 
+@pytest.fixture(scope="function")
+def service_account_with_context(db_session, test_user, service_account_data, service_vault_key):
+    """Create a service account and trigger lazy vault context provisioning.
+
+    ADR-0010 §3: vault context is provisioned lazily on first successful
+    /auth. This fixture creates the account and calls get_vault_context
+    to provision the context.
+    """
+    from app.services.service_account_service import ServiceAccountService
+    from app.services.service_token_service import ServiceTokenService
+
+    svc = ServiceAccountService(db_session)
+    result = svc.create_service_account(**service_account_data)
+
+    # Trigger lazy provisioning
+    token_svc = ServiceTokenService(db_session)
+    token_svc.get_vault_context(result["service_id"])
+
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Service Vault Context Creation Tests
 # ---------------------------------------------------------------------------
@@ -115,8 +136,14 @@ class TestServiceVaultContextCreation:
     def test_create_service_vault_context_on_account_creation(
         self, db_session, test_user, service_account_data, service_vault_key
     ):
-        """Creating a service account provisions an encrypted vault context."""
+        """Creating a service account provisions an encrypted vault context.
+
+        ADR-0010 §3: vault context is provisioned lazily on first successful
+        /auth, not during service account creation. The context is created
+        when get_vault_context is first called.
+        """
         from app.services.service_account_service import ServiceAccountService
+        from app.services.service_token_service import ServiceTokenService
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
@@ -126,8 +153,19 @@ class TestServiceVaultContextCreation:
         assert result["service_token"] is not None
         assert len(result["service_token"]) == 64  # 64-char hex
 
-        # Verify vault context exists in database
+        # Verify vault context does NOT exist yet (lazy provisioning)
         from app.models.account import ServiceVaultContext
+        context = db_session.query(ServiceVaultContext).filter_by(
+            service_id=result["service_id"]
+        ).first()
+        assert context is None, "vault context should not exist before first /auth"
+
+        # Trigger lazy provisioning via get_vault_context
+        token_svc = ServiceTokenService(db_session)
+        payload = token_svc.get_vault_context(result["service_id"])
+
+        # Verify vault context now exists in database
+        db_session.expire_all()
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
         ).first()
@@ -155,6 +193,11 @@ class TestServiceVaultContextCreation:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
@@ -185,6 +228,11 @@ class TestServiceVaultContextCreation:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
@@ -208,6 +256,11 @@ class TestServiceVaultContextCreation:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
@@ -229,6 +282,7 @@ class TestServiceVaultContextCreation:
     ):
         """Each service gets its own independent vault context."""
         from app.services.service_account_service import ServiceAccountService
+        from app.services.service_token_service import ServiceTokenService
         from app.core.service_vault_crypto import decrypt_service_vault_context
 
         svc = ServiceAccountService(db_session)
@@ -239,6 +293,11 @@ class TestServiceVaultContextCreation:
 
         result1 = svc.create_service_account(**data1)
         result2 = svc.create_service_account(**data2)
+
+        # Trigger lazy provisioning for both
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result1["service_id"])
+        token_svc.get_vault_context(result2["service_id"])
 
         from app.models.account import ServiceVaultContext
         context1 = db_session.query(ServiceVaultContext).filter_by(
@@ -279,6 +338,11 @@ class TestServiceVaultContextLifetime:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
@@ -292,10 +356,15 @@ class TestServiceVaultContextLifetime:
     ):
         """Absolute lifetime is configurable per service."""
         from app.services.service_account_service import ServiceAccountService
+        from app.services.service_token_service import ServiceTokenService
 
         svc = ServiceAccountService(db_session)
         data = {**service_account_data, "context_lifetime_hours": 4}
         result = svc.create_service_account(**data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
@@ -314,6 +383,11 @@ class TestServiceVaultContextLifetime:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
@@ -339,6 +413,11 @@ class TestServiceVaultContextLifetime:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
@@ -362,6 +441,11 @@ class TestServiceVaultContextLifetime:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
@@ -383,6 +467,11 @@ class TestServiceVaultContextLifetime:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         vault_svc = ServiceVaultContextService(db_session)
         context = vault_svc.get_valid_context(result["service_id"])
@@ -409,6 +498,11 @@ class TestServiceVaultContextRenewal:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         vault_svc = ServiceVaultContextService(db_session)
 
         # Get context (simulates a request)
@@ -434,6 +528,11 @@ class TestServiceVaultContextRenewal:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         vault_svc = ServiceVaultContextService(db_session)
 
         context1 = vault_svc.get_valid_context(result["service_id"])
@@ -453,6 +552,11 @@ class TestServiceVaultContextRenewal:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         vault_svc = ServiceVaultContextService(db_session)
 
@@ -476,6 +580,11 @@ class TestServiceVaultContextRenewal:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         vault_svc = ServiceVaultContextService(db_session)
 
@@ -543,6 +652,11 @@ class TestServiceVaultContextRevocation:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         vault_svc = ServiceVaultContextService(db_session)
 
@@ -622,6 +736,11 @@ class TestServiceVaultContextRevocation:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         service_id = result["service_id"]
         service_token = result["service_token"]
 
@@ -652,6 +771,11 @@ class TestServiceVaultContextRevocation:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         vault_svc = ServiceVaultContextService(db_session)
         vault_svc.revoke_context(result["service_id"], revoker_id=test_user.id, reason="security")
@@ -684,6 +808,11 @@ class TestIndependenceFromMasterPasswordRotation:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         service_id = result["service_id"]
         service_token = result["service_token"]
 
@@ -712,6 +841,11 @@ class TestIndependenceFromMasterPasswordRotation:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         service_id = result["service_id"]
 
@@ -752,6 +886,11 @@ class TestIndependenceFromMasterPasswordRotation:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         service_id = result["service_id"]
 
         vault_svc = ServiceVaultContextService(db_session)
@@ -784,6 +923,11 @@ class TestIndependenceFromMasterPasswordRotation:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         service_id = result["service_id"]
         vault_svc = ServiceVaultContextService(db_session)
@@ -821,6 +965,11 @@ class TestServiceVaultContextEncryption:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
@@ -844,6 +993,11 @@ class TestServiceVaultContextEncryption:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         from app.models.account import ServiceVaultContext, Config
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
@@ -864,6 +1018,7 @@ class TestServiceVaultContextEncryption:
     ):
         """Domain separation: same key, different service_id produces different ciphertext."""
         from app.services.service_account_service import ServiceAccountService
+        from app.services.service_token_service import ServiceTokenService
 
         svc = ServiceAccountService(db_session)
 
@@ -872,6 +1027,11 @@ class TestServiceVaultContextEncryption:
 
         result1 = svc.create_service_account(**data1)
         result2 = svc.create_service_account(**data2)
+
+        # Trigger lazy provisioning for both
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result1["service_id"])
+        token_svc.get_vault_context(result2["service_id"])
 
         from app.models.account import ServiceVaultContext
         context1 = db_session.query(ServiceVaultContext).filter_by(
@@ -894,6 +1054,11 @@ class TestServiceVaultContextEncryption:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
@@ -927,6 +1092,11 @@ class TestServiceVaultContextAuditTrail:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         provision_logs = db_session.query(AuditEvent).filter(
             AuditEvent.event_type == AuditEventType.AUTH_SERVICE_CREATED,
             AuditEvent.service_id == result["service_id"]
@@ -948,6 +1118,11 @@ class TestServiceVaultContextAuditTrail:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         vault_svc = ServiceVaultContextService(db_session)
         vault_svc.get_valid_context(result["service_id"])  # First access
@@ -974,6 +1149,11 @@ class TestServiceVaultContextAuditTrail:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         # Create a test account
         account = Account(
@@ -1048,6 +1228,11 @@ class TestServiceVaultContextFailSecure:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         # Disable service identity
         token_meta = db_session.query(AuthTokenMetadata).filter_by(
             service_id=result["service_id"]
@@ -1088,6 +1273,11 @@ class TestServiceVaultContextFailSecure:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
             service_id=result["service_id"]
@@ -1108,6 +1298,11 @@ class TestServiceVaultContextFailSecure:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         vault_svc = ServiceVaultContextService(db_session)
 
@@ -1206,6 +1401,11 @@ class TestServiceVaultContextWithMasterPasswordRotation:
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
 
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
+
         service_id = result["service_id"]
 
         # Rotate master password
@@ -1233,6 +1433,11 @@ class TestServiceVaultContextWithMasterPasswordRotation:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         service_id = result["service_id"]
         vault_svc = ServiceVaultContextService(db_session)
@@ -1264,10 +1469,15 @@ class TestServiceVaultContextConfiguration:
     ):
         """Custom absolute lifetime is respected."""
         from app.services.service_account_service import ServiceAccountService
+        from app.services.service_token_service import ServiceTokenService
 
         svc = ServiceAccountService(db_session)
         data = {**service_account_data, "context_lifetime_hours": 12}
         result = svc.create_service_account(**data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
@@ -1282,11 +1492,16 @@ class TestServiceVaultContextConfiguration:
     ):
         """Custom inactivity timeout is respected."""
         from app.services.service_account_service import ServiceAccountService
+        from app.services.service_token_service import ServiceTokenService
         from app.core.service_vault_crypto import decrypt_service_vault_context
 
         svc = ServiceAccountService(db_session)
         data = {**service_account_data, "inactivity_timeout_hours": 2}
         result = svc.create_service_account(**data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         from app.models.account import ServiceVaultContext
         context = db_session.query(ServiceVaultContext).filter_by(
@@ -1320,6 +1535,11 @@ class TestServiceVaultContextConfiguration:
 
         svc = ServiceAccountService(db_session)
         result = svc.create_service_account(**service_account_data)
+
+        # Trigger lazy provisioning (ADR-0010 §3)
+        from app.services.service_token_service import ServiceTokenService
+        token_svc = ServiceTokenService(db_session)
+        token_svc.get_vault_context(result["service_id"])
 
         vault_svc = ServiceVaultContextService(db_session)
 

@@ -202,6 +202,7 @@ def _production_config() -> Settings:
         DATABASE_URL="sqlite://",
         SECRET_KEY="s" * 48,
         ENCRYPTION_KEY="e" * 48,
+        AUDIT_HMAC_KEY="h" * 48,
     )
 
 

@@ -42,6 +42,7 @@ from app.services import (
 from app.api.deps import (
     get_current_user,
     require_admin,
+    require_admin_or_service,
     require_service_token,
     require_service_scope,
 )
@@ -177,6 +178,7 @@ def create_service_token(
 def authenticate_service_token(
     current_user: Annotated[dict, Depends(require_service_token)],
     service: ServiceTokenService = Depends(get_service_token_service),
+    db: Session = Depends(get_db),
 ):
     """Validate a service token and return the vault context.
 
@@ -193,11 +195,28 @@ def authenticate_service_token(
     material is decrypted; a token without the scope gets 403 and no context
     is created or left behind.
     """
+    from app.services.audit_service import AuditService
+    from app.models.audit import AuditEventType, AuditResult, AuditSeverity, AuditResourceType
+
+    service_id = current_user["service_id"]
+    audit = AuditService(db)
+
     try:
         # current_user already validated the token, its route-required scope
         # (bearer dependency, SEC-P4 / ADR-0010 §4), and has service_id.
-        service_id = current_user["service_id"]
         payload = _get_vault_context_checked(service, service_id)
+        # ADR-0011 §7: successful vault read is audited.
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.INFO,
+            actor_type="service",
+            result=AuditResult.SUCCESS.value,
+            actor_username=f"service:{service_id}",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name=service_id,
+            operation_action="read",
+            service_id=service_id,
+        )
         return VaultContext(
             service_id=service_id,
             master_password=payload["master_password"],
@@ -206,12 +225,60 @@ def authenticate_service_token(
             inactivity_timeout_hours=payload["inactivity_timeout_hours"],
         )
     except ServiceTokenInvalidError:
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.ERROR.value,
+            actor_username=f"service:{service_id}",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name=service_id,
+            operation_action="read",
+            service_id=service_id,
+            error_message="Invalid service token",
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service token")
     except ServiceTokenRevokedError:
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.ERROR.value,
+            actor_username=f"service:{service_id}",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name=service_id,
+            operation_action="read",
+            service_id=service_id,
+            error_message="Service token revoked",
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token revoked")
     except ServiceTokenExpiredError:
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.ERROR.value,
+            actor_username=f"service:{service_id}",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name=service_id,
+            operation_action="read",
+            service_id=service_id,
+            error_message="Service token expired",
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token expired")
     except ServiceTokenScopeDeniedError as exc:
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.DENIED.value,
+            actor_username=f"service:{service_id}",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name=service_id,
+            operation_action="read",
+            service_id=service_id,
+            error_message=str(exc),
+        )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     except ServiceVaultContextExpiredError:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vault context expired")
@@ -220,6 +287,18 @@ def authenticate_service_token(
     except ServiceVaultKeyError:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Vault key unavailable")
     except ServiceIdentityDisabledError:
+        audit.log_event(
+            event_type=AuditEventType.OP_CREDENTIAL_RETRIEVED,
+            severity=AuditSeverity.WARN,
+            actor_type="service",
+            result=AuditResult.ERROR.value,
+            actor_username=f"service:{service_id}",
+            resource_type=AuditResourceType.ACCOUNT.value,
+            resource_name=service_id,
+            operation_action="read",
+            service_id=service_id,
+            error_message="Service identity disabled or revoked",
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Service identity disabled or revoked",
@@ -230,10 +309,30 @@ def authenticate_service_token(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Vault error: {exc}")
 
 
+@router.delete("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout_service_token(
+    current_user: Annotated[dict, Depends(require_service_token)],
+    service: ServiceTokenService = Depends(get_service_token_service),
+):
+    """Revoke the service token and vault context (ADR-0010 §12: logout revokes).
+
+    A workload holding a service token can revoke its own token/context over
+    HTTP by calling this endpoint. The token is marked revoked and the vault
+    context is revoked, so subsequent /auth calls fail until a new token is
+    issued.
+    """
+    service_id = current_user["service_id"]
+    try:
+        service.revoke_service_token(service_id)
+    except ServiceTokenError:
+        pass  # Already revoked or not found — idempotent
+    return None
+
+
 @router.get("/vault/{account_id}/password", response_model=str)
 def get_vault_password(
     account_id: int,
-    current_user: Annotated[dict, Depends(require_admin)],
+    current_user: Annotated[dict, Depends(require_admin_or_service)],
     vault_service: ServiceVaultService = Depends(get_service_vault_service),
     sa_service: ServiceAccountService = Depends(get_service_account_service),
 ):

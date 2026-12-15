@@ -47,12 +47,23 @@ def vault_user(db_session, monkeypatch):
 
 
 def _create(db_session):
+    from app.core.service_vault_key import seal_master_artifact
     from app.services.service_account_service import ServiceAccountService
+    from app.services.service_token_service import ServiceTokenService
 
-    return ServiceAccountService(db_session).create_service_account(
+    # Seal the master artifact so lazy provisioning can resolve the master
+    seal_master_artifact(MASTER)
+
+    result = ServiceAccountService(db_session).create_service_account(
         service_name="contract-probe", owner_id=2, purpose="p",
         scopes=["read"], login_password="testpassword",
     )
+
+    # Trigger lazy provisioning (ADR-0010 §3)
+    token_svc = ServiceTokenService(db_session)
+    token_svc.get_vault_context(result["service_id"])
+
+    return result
 
 
 class _CommitSpy:
@@ -128,12 +139,23 @@ def test_committing_wrappers_exist_for_standalone_callers(vault_user, db_session
 
 
 def _create2(db_session):
+    from app.core.service_vault_key import seal_master_artifact
     from app.services.service_account_service import ServiceAccountService
+    from app.services.service_token_service import ServiceTokenService
 
-    return ServiceAccountService(db_session).create_service_account(
+    # Seal the master artifact so lazy provisioning can resolve the master
+    seal_master_artifact(MASTER)
+
+    result = ServiceAccountService(db_session).create_service_account(
         service_name="contract-probe-2", owner_id=2, purpose="p",
         scopes=["read"], login_password="testpassword",
     )
+
+    # Trigger lazy provisioning (ADR-0010 §3)
+    token_svc = ServiceTokenService(db_session)
+    token_svc.get_vault_context(result["service_id"])
+
+    return result
 
 
 def test_fault_inside_revocation_raises_and_commits_nothing(
