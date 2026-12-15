@@ -80,7 +80,7 @@ def test_bootstrap_then_upgrade_stamps_baseline_preserves_php_tables(mysql_engin
 
     with mysql_engine.connect() as conn:
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-        assert version == "002", f"Expected alembic_version '002', got '{version}'"
+        assert version == "007", f"Expected alembic_version '007', got '{version}'"
         tables = {
             row[0]
             for row in conn.execute(
@@ -102,7 +102,7 @@ def test_bootstrap_then_upgrade_stamps_baseline_preserves_php_tables(mysql_engin
             ).fetchall()
         }
         for v in CANONICAL_VIEWS:
-            assert v in views, f"canonical PHP view {v} must exist after 002"
+            assert v in views, f"canonical PHP view {v} must exist after 007"
 
 
 @pytest.mark.skipif(not _MYSQL_URL, reason="PYSYSPASS_MYSQL_TEST_URL not set")
@@ -115,7 +115,7 @@ def test_restamp_is_idempotent(mysql_engine, monkeypatch):
     alembic_upgrade(cfg, "head")  # restamp: must not raise or duplicate the stamp
 
     with mysql_engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "002"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "007"
 
 
 @pytest.mark.skipif(not _MYSQL_URL, reason="PYSYSPASS_MYSQL_TEST_URL not set")
