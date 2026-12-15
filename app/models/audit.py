@@ -160,27 +160,27 @@ class AuditEvent(Base):
 
     event_id = Column(String(64), primary_key=True, nullable=False)
     timestamp = Column(DateTime, nullable=False, default=_utc_now_naive)
-    event_type = Column(Enum(AuditEventType, native_enum=False, length=64), nullable=False)
-    severity = Column(Enum(AuditSeverity, native_enum=False, length=10), nullable=False)
+    event_type = Column(Enum(AuditEventType, native_enum=True, length=64), nullable=False)
+    severity = Column(Enum(AuditSeverity, native_enum=True, length=10), nullable=False)
 
     # Actor identification
-    actor_type = Column(Enum(AuditActorType, native_enum=False, length=20), nullable=False)
+    actor_type = Column(Enum(AuditActorType, native_enum=True, length=20), nullable=False)
     actor_id = Column(mysql_integer(unsigned=True), nullable=True)
     actor_username = Column(String(255), nullable=True)
-    token_type = Column(Enum(AuditTokenType, native_enum=False, length=20), nullable=True)
+    token_type = Column(Enum(AuditTokenType, native_enum=True, length=20), nullable=True)
 
     # Resource identification
-    resource_type = Column(Enum(AuditResourceType, native_enum=False, length=20), nullable=True)
+    resource_type = Column(Enum(AuditResourceType, native_enum=True, length=20), nullable=True)
     resource_id = Column(mysql_integer(unsigned=True), nullable=True)
     resource_name = Column(String(255), nullable=True)
 
     # Operation details
-    operation_action = Column(Enum(AuditOperationAction, native_enum=False, length=20), nullable=True)
+    operation_action = Column(Enum(AuditOperationAction, native_enum=True, length=20), nullable=True)
     operation_scope = Column(Text, nullable=True)  # JSON array
     operation_params = Column(Text, nullable=True)  # JSON object
 
     # Result
-    result = Column(Enum(AuditResult, native_enum=False, length=20), nullable=False)
+    result = Column(Enum(AuditResult, native_enum=True, length=20), nullable=False)
     error_message = Column(Text, nullable=True)
 
     # Context
