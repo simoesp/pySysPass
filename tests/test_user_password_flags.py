@@ -15,7 +15,7 @@ from tests.test_auth_login import _make_client
 
 def test_update_user_password_marks_master_key_for_migration(db_session):
     user = User(
-        id=1,
+        id=2,
         name="alice",
         username="alice",
         email="alice@example.com",
@@ -45,7 +45,7 @@ def test_password_changes_preserve_php_vault_recovery(db_session, monkeypatch):
     original = fixture['user']
     monkeypatch.setattr(auth_service, 'get_password_salt', lambda: known['password_salt'])
     user = User(
-        id=1, name='PHP fixture', username=original['login'], email='fixture@example.test',
+        id=2, name='PHP fixture', username=original['login'], email='fixture@example.test',
         password=original['pass'].encode(), mPass=original['mPass'].encode(), mKey=original['mKey'].encode(),
         userGroupId=1, userProfileId=1, hashSalt=b'fixture', isChangePass=True,
     )
