@@ -221,10 +221,10 @@ def test_alembic_upgrade_on_php_bootstrapped_database(mysql_engine):
     # Run alembic upgrade head (first time, needs stamping)
     _run_alembic_upgrade(mysql_engine, "head", stamp_first=True)
 
-    # Verify alembic_version matches head (005)
+    # Verify alembic_version matches head (007)
     with mysql_engine.connect() as conn:
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-        assert version == "005", f"Expected alembic_version '005', got '{version}'"
+        assert version == "007", f"Expected alembic_version '007', got '{version}'"
 
     # Verify alembic extension tables were created
     with mysql_engine.connect() as conn:
