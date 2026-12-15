@@ -45,7 +45,7 @@ def upgrade() -> None:
         sa.Column("session_id", sa.String(128), nullable=True),
         sa.Column("service_id", sa.String(64), nullable=True),
         sa.Column("request_id", sa.String(64), nullable=False),
-        sa.Column("metadata", sa.Text(), nullable=True),  # JSON object
+        sa.Column("event_metadata", sa.Text(), nullable=True),  # JSON object
         sa.Column("signature", sa.String(128), nullable=True),
         mysql_engine="InnoDB",
         mysql_charset="utf8mb4",
