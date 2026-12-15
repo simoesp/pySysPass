@@ -28,8 +28,8 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.core.service_vault_keyring import (
     ServiceVaultDecryptError,
-    ServiceVaultKeyMissing,
-    ServiceVaultKeyUnreadable,
+    ServiceVaultKeyMissingError,
+    ServiceVaultKeyUnreadableError,
     current_master_key,
     get_service_dek,
     master_key_for_id,
@@ -131,7 +131,7 @@ def resolve_service_vault_key(*, override: Optional[str] = None) -> bytes:
         try:
             _, key = current_master_key()
             return key
-        except (ServiceVaultKeyMissing, ServiceVaultKeyUnreadable):
+        except (ServiceVaultKeyMissingError, ServiceVaultKeyUnreadableError):
             pass
 
         # Fall back to env var / settings for backward compatibility
@@ -275,7 +275,7 @@ def encrypt_service_vault_context(payload: dict[str, Any], service_id: Any,
     # Keyring hierarchy path: per-service DEK wrapped by the keyring master.
     try:
         dek_version, data_key = get_service_dek(service_id)
-    except ServiceVaultKeyMissing:
+    except ServiceVaultKeyMissingError:
         # Provision a new DEK for this service
         result = provision_service_dek(service_id)
         dek_version = result["dek_version"]
@@ -457,7 +457,7 @@ def decrypt_service_vault_context(blob: bytes, key_id: Any = None,
                             _, dek = get_service_dek(
                                 attempt, master_key_override=master_key_override
                             )
-                        except ServiceVaultKeyMissing:
+                        except ServiceVaultKeyMissingError:
                             continue
                         try:
                             candidate = HKDF(
@@ -481,7 +481,7 @@ def decrypt_service_vault_context(blob: bytes, key_id: Any = None,
                     else:
                         if dek_attempt_error is not None:
                             raise dek_attempt_error
-                        raise ServiceVaultKeyMissing(
+                        raise ServiceVaultKeyMissingError(
                             f"no DEK for seal scope {scope!r}"
                         )
                 else:
@@ -509,7 +509,7 @@ def decrypt_service_vault_context(blob: bytes, key_id: Any = None,
         raise ServiceVaultContextDecryptError(
             "service vault context failed authentication/decryption"
         ) from last_error
-    except ServiceVaultKeyMissing as exc:
+    except ServiceVaultKeyMissingError as exc:
         raise ServiceVaultContextDecryptError(
             f"service vault context failed authentication/decryption: {exc}"
         ) from exc
