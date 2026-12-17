@@ -35,6 +35,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--master-file", type=Path,
                         help="file containing the master password (single line)")
+    parser.add_argument("--output-path", type=Path,
+                        help="path to write the sealed artifact to (overrides default; "
+                             "if omitted, sealed artifact is printed to stdout)")
     parser.add_argument("--force", action="store_true",
                         help="seal without verifying against Config.masterPwd")
     args = parser.parse_args()
@@ -63,7 +66,28 @@ def main() -> int:
         path = seal_master_artifact(master)
     finally:
         db.close()
-    print(f"sealed service vault master artifact: {path}")
+
+    # ADR-0014 conformance: output to stdout or operator-chosen path with 0400 permissions
+    if args.output_path:
+        # Write to operator-chosen path with 0400 permissions
+        out_path = args.output_path
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        # Copy the sealed artifact to the operator-chosen path
+        import shutil
+        shutil.copy2(path, out_path)
+        # Set 0400 permissions on the output path as required by ADR-0014 Q1(a)/D-a
+        import os
+        os.chmod(str(out_path), 0o400)
+        print(f"sealed service vault master artifact: {out_path}")
+    else:
+        # Print sealed artifact to stdout (ADR-0014 default)
+        import base64
+        sealed_blob = path.read_bytes()
+        print(f"sealed service vault master artifact: {path}")
+        print(f"SEALED_BLOB_BASE64: {base64.b64encode(sealed_blob).decode('ascii')}")
+        # Also print the original path for reference
+        print(f"Note: Original artifact at: {path}")
+
     return 0
 
 

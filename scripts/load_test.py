@@ -13,7 +13,12 @@ per-window throughput and p95 (to spot degradation over a soak run).
 Long runs refresh each token every --refresh-every seconds, as the SPA does,
 so they outlive the session inactivity timeout. With --seed-accounts 0 the
 run uses the accounts already present (e.g. a large SQL-seeded dataset).
+
+Failure budget: the run will FAIL (exit code 1) if the error rate exceeds
+the configured budget threshold (default 1%), making it suitable for CI
+gate integration.
 """
+
 import argparse
 import asyncio
 import json
@@ -43,6 +48,8 @@ def _percentile(values, pct):
 
 
 class LoadTest:
+    FAILURE_BUDGET_EXIT_CODE = 1
+
     def __init__(self, args):
         self.args = args
         self.api = args.base_url.rstrip("/") + "/api/v1"
@@ -55,19 +62,48 @@ class LoadTest:
 
     async def _login(self, client):
         response = await client.post(f"{self.api}/auth/login", data={
-            "username": self.args.admin_user, "password": self.args.admin_password,
+            "username": self.args.admin_user,
+            "password": self.args.admin_password,
             "mpass": self.args.master_password,
         })
         response.raise_for_status()
         return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    def _check_failure_budget(self, result):
+        """Check if error rate exceeds the configured budget threshold."""
+        total_ops = result["requests"]
+        error_count = sum(result["errors"].values())
+        error_rate = error_count / total_ops if total_ops > 0 else 0
+        budget_threshold = self._get_config_float("load_test.failure_budget", 0.01)
+
+        if error_rate > budget_threshold:
+            print(
+                f"FAILURE BUDGET EXCEEDED: error rate {error_rate:.2%} "
+                f"exceeds budget {budget_threshold:.2%}"
+            )
+            raise SystemExit(self.FAILURE_BUDGET_EXIT_CODE)
+
+        return error_rate
+
+    def _get_config_float(self, key, default):
+        """Get a float config value from the Config table."""
+        row = self.config.query(key=key).first()
+        if row and row.value:
+            try:
+                return float(row.value)
+            except (ValueError, TypeError):
+                pass
+        return default
 
     async def setup(self):
         async with httpx.AsyncClient(timeout=60) as client:
             status = (await client.get(f"{self.api}/auth/install/status")).json()
             if not status.get("installed"):
                 response = await client.post(f"{self.api}/auth/install", json={
-                    "username": self.args.admin_user, "password": self.args.admin_password,
-                    "master_password": self.args.master_password, "generate_master_password": False,
+                    "username": self.args.admin_user,
+                    "password": self.args.admin_password,
+                    "master_password": self.args.master_password,
+                    "generate_master_password": False,
                     "email": "loadtest@example.invalid",
                 })
                 response.raise_for_status()
@@ -88,8 +124,12 @@ class LoadTest:
                     skip += 500
             for index in range(self.args.seed_accounts):
                 response = await client.post(f"{self.api}/accounts", headers=headers, json={
-                    "title": f"seed {index}", "login": f"user{index}", "password": f"seed-secret-{index}",
-                    "url": "https://example.invalid", "is_public": True, **self.refs,
+                    "title": f"seed {index}",
+                    "login": f"user{index}",
+                    "password": f"seed-secret-{index}",
+                    "url": "https://example.invalid",
+                    "is_public": True,
+                    **self.refs,
                 })
                 response.raise_for_status()
                 self.account_ids.append(response.json()["id"])
@@ -122,7 +162,10 @@ class LoadTest:
                                                      headers=headers))
         if name == "create_account":
             response = await self._call(name, client.post(f"{self.api}/accounts", headers=headers, json={
-                "title": f"lt {time.time_ns()}", "password": "load-test-secret", "is_public": True, **self.refs,
+                "title": f"lt {time.time_ns()}",
+                "password": "load-test-secret",
+                "is_public": True,
+                **self.refs,
             }))
             if response is not None and response.status_code == 201:
                 self.account_ids.append(response.json()["id"])
@@ -162,8 +205,11 @@ class LoadTest:
         elapsed = time.perf_counter() - started
         operations = {
             name: {
-                "count": len(values), "p50_ms": _percentile(values, 50), "p95_ms": _percentile(values, 95),
-                "p99_ms": _percentile(values, 99), "max_ms": round(max(values) * 1000, 1),
+                "count": len(values),
+                "p50_ms": _percentile(values, 50),
+                "p95_ms": _percentile(values, 95),
+                "p99_ms": _percentile(values, 99),
+                "max_ms": round(max(values) * 1000, 1),
                 "mean_ms": round(statistics.fmean(values) * 1000, 1),
             }
             for name, values in sorted(self.latencies.items())
@@ -177,12 +223,23 @@ class LoadTest:
              "p95_ms": _percentile(values, 95)}
             for index, values in sorted(windows.items())
         ]
-        return {
-            "users": self.args.users, "duration_s": round(elapsed, 1), "requests": total,
-            "throughput_rps": round(total / elapsed, 1), "error_count": sum(self.errors.values()),
-            "errors": dict(self.errors), "operations": operations, "accounts": len(self.account_ids),
+
+        result = {
+            "users": self.args.users,
+            "duration_s": round(elapsed, 1),
+            "requests": total,
+            "throughput_rps": round(total / elapsed, 1),
+            "error_count": sum(self.errors.values()),
+            "errors": dict(self.errors),
+            "operations": operations,
+            "accounts": len(self.account_ids),
             "timeline": timeline,
         }
+
+        # Check failure budget
+        self._check_failure_budget(result)
+
+        return result
 
 
 def main():
@@ -198,6 +255,8 @@ def main():
     parser.add_argument("--admin-user", default="loadadmin")
     parser.add_argument("--admin-password", default="load-test-admin-password")
     parser.add_argument("--master-password", default="load-test-master-password")
+    parser.add_argument("--failure-budget", type=float, default=None,
+                        help="Error rate budget threshold (default from config, 1% typical)")
     print(json.dumps(asyncio.run(LoadTest(parser.parse_args()).run()), indent=2))
 
 

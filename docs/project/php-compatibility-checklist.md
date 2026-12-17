@@ -328,6 +328,11 @@ Compatibility should be treated as successful only when:
 1. Keep the database/API surface aligned with PHP-owned schema.
 2. Add PHP-authored sharing fixtures and export samples to the test suite.
 3. Build a parity matrix covering schema, encryption, permissions, and import/export.
+4. **Document PHP fixture skips and enable `PYSYSPASS_PHP_VERIFY_CMD` for full parity verification.**
+\\nBoth tests are gated by `PYSYSPASS_PHP_VERIFY_CMD` environment variable pointing
+at the PHP verification script. Adding this to CI would provide complete upstream
+parity verification, but the external PHP runtime is not available in the current
+CI environment.
 
 ## Public-link limits and remaining format gap
 

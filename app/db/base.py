@@ -59,7 +59,33 @@ def mysql_tinyint(*, width: int = 1, unsigned: bool = True):
         mysql.TINYINT(display_width=width, unsigned=unsigned), "mysql"
     )
 
-engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True) if settings.DATABASE_URL else None
+
+# Lazy engine creation - engine is created on first access to get_engine()
+_engine: any = None
+_SessionLocal: any = None
+
+
+def get_engine():
+    """Get or create the SQLAlchemy engine lazily."""
+    global _engine
+    if _engine is None and settings.DATABASE_URL:
+        _engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True)
+        _attach_schema_guard(_engine)
+    return _engine
+
+
+def _attach_schema_guard(engine_instance):
+    """Attach the schema guard event listener to an engine."""
+    @event.listens_for(engine_instance, "before_cursor_execute")
+    def prevent_schema_mutations(conn, cursor, statement, parameters, context, executemany):
+        if not _schema_guard_enabled():
+            return
+
+        if SCHEMA_STATEMENT_RE.match(statement):
+            raise SchemaMutationError(
+                "SQLAlchemy schema-guard mode is enabled; refusing database schema change."
+            )
+
 
 SCHEMA_STATEMENT_RE = re.compile(
     r"^\s*(?:"
@@ -82,19 +108,28 @@ def _schema_guard_enabled() -> bool:
     return bool(settings.SQLALCHEMY_SCHEMA_GUARD)
 
 
-if engine is not None:
-    @event.listens_for(engine, "before_cursor_execute")
-    def prevent_schema_mutations(conn, cursor, statement, parameters, context, executemany):
-        if not _schema_guard_enabled():
-            return
+def get_session_local():
+    """Get or create the SessionLocal factory lazily."""
+    global _SessionLocal
+    if _SessionLocal is None:
+        engine = get_engine()
+        _SessionLocal = sessionmaker(
+            autocommit=False, autoflush=False, bind=engine, class_=GuardedSession
+        )
+    return _SessionLocal
 
-        if SCHEMA_STATEMENT_RE.match(statement):
-            raise SchemaMutationError(
-                "SQLAlchemy schema-guard mode is enabled; refusing database schema change."
-            )
+
+# Backward compatibility: SessionLocal and engine as properties
+class _LazyEngine:
+    def __getattr__(self, name):
+        engine = get_engine()
+        if engine is None:
+            raise RuntimeError("DATABASE_URL is not configured.")
+        return getattr(engine, name)
 
 
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, class_=GuardedSession)
+engine = _LazyEngine()
+SessionLocal = get_session_local()
 
 Base = declarative_base()
 
@@ -114,9 +149,8 @@ def apply_php_mysql_table_options(metadata=Base.metadata) -> None:
         for key, value in PHP_MYSQL_TABLE_OPTIONS.items():
             mysql_options[key] = value
 
+
 def get_db():
-    if engine is None:
-        raise RuntimeError("DATABASE_URL is not configured.")
     db = SessionLocal()
     try:
         yield db
