@@ -368,6 +368,16 @@ class ServiceAccountService:
         self.db.commit()
         return True
 
+    def disable_service_account(self, account_id: int) -> bool:
+        """Disable a service account by database ID (router interface)."""
+        account = self.db.query(ServiceAccount).filter(ServiceAccount.id == account_id).first()
+        if account is None:
+            return False
+        account.enabled = False
+        account.updated_at = _utc_now_naive()
+        self.db.commit()
+        return True
+
     def get_service(self, service_id: str) -> Optional[ServiceAccount]:
         return self.db.query(ServiceAccount).filter_by(service_id=service_id).first()
 

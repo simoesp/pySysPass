@@ -14,6 +14,9 @@ from pathlib import Path
 
 import pytest
 
+#: Directory holding baseline type-drift fixtures (mirrors test_schema_parity.py).
+BASELINE_DIR = Path(__file__).with_name("baselines")
+
 from app.core.config import settings
 from app.core.defuse_compat import decrypt_account_pass, decrypt_with_password, encrypt_account_pass
 from app.core.php_public_link import read_public_link_snapshot

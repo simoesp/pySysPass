@@ -76,6 +76,11 @@ class BackupDecryptionFailedError(BackupCryptoError):
     """Authentication tag mismatch: wrong key or tampered/corrupted backup."""
 
 
+# Backward-compatible aliases for tests and external code
+BackupKeyUnreadable = BackupKeyUnreadableError
+BackupKeyMissing = BackupKeyMissingError
+
+
 def exception_allowed() -> bool:
     """True when an admin set the explicit unencrypted-backup exception."""
     return os.environ.get(EXCEPTION_ENV, "").strip().lower() in ("1", "true", "yes", "on")
