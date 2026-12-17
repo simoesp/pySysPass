@@ -68,8 +68,16 @@ class BackupKeyMissingError(BackupCryptoError):
     """No usable backup encryption key is configured."""
 
 
+# Backwards-compatible short alias used internally throughout this module.
+BackupKeyMissing = BackupKeyMissingError
+
+
 class BackupKeyUnreadableError(BackupCryptoError):
     """The key file exists but cannot be parsed or is insufficiently protected."""
+
+
+# Backwards-compatible short alias used internally throughout this module.
+BackupKeyUnreadable = BackupKeyUnreadableError
 
 
 class BackupDecryptionFailedError(BackupCryptoError):

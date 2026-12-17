@@ -23,13 +23,13 @@ def _payload(sid):
 
 
 def test_seal_matrix(tmp_path):
-    import app.core.service_vault_key as service_vault_key
-    import app.core.service_vault_keyring as service_vault_keyring
-    import app.core.service_vault_crypto as service_vault_crypto
+    import app.core.service_vault_key as KV
+    import app.core.service_vault_keyring as KR
+    import app.core.service_vault_crypto as C
 
-    service_vault_key.seal_master_artifact("test-master-password-123")
-    print("PATH", service_vault_keyring._keyring_path())
-    print("ACTIVE", service_vault_crypto._keyring_active())
+    KV.seal_master_artifact("test-master-password-123")
+    print("PATH", KR._keyring_path())
+    print("ACTIVE", C._keyring_active())
     results = []
     # 1: flat seal (key=literal)
     sid = "m-flat"
