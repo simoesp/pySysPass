@@ -202,7 +202,7 @@ def verify_hmac_sha256(data: bytes, key: bytes, expected_hmac: bytes) -> bool:
 
 def _collect_encrypted_member_ciphertexts(archive_path: Path) -> bytes:
     """Collect all encrypted member ciphertexts concatenated in sorted order.
-    
+
     Only members marked as encrypted in the manifest are included.
     Returns empty bytes if no manifest or no encrypted members.
     """
@@ -227,7 +227,7 @@ def _collect_encrypted_member_ciphertexts(archive_path: Path) -> bytes:
 
 def _load_signing_keyring(path: str, *, key_id: Optional[str] = None) -> tuple[str, Ed25519PrivateKey]:
     """Load Ed25519 private signing key from keyring.
-    
+
     Keyring format: {"current": "sig-v1", "keys": {"sig-v1": {"private": "<base64>", "public": "<base64>"}}}
     """
     _check_keyring_permissions(Path(path))
@@ -316,11 +316,11 @@ def verify_archive_before_extract(
     require_signature: Optional[bool] = None,
 ) -> bool:
     """Verify archive integrity and authenticity before extraction.
-    
+
     Checks:
     1. HMAC-SHA256 over encrypted member ciphertexts (if encrypted backup)
     2. Ed25519 signature over manifest (if signing keyring provided or required)
-    
+
     Raises RuntimeError on verification failure. Returns True on success.
     """
     try:
@@ -354,7 +354,9 @@ def verify_archive_before_extract(
                     raise RuntimeError("Backup HMAC verification failed: archive tampered or corrupted")
 
             # 2. Verify signature if required, or optionally if verification keyring provided
-            sig_required = require_signature or os.environ.get(REQUIRE_SIGNATURE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+            sig_required = require_signature or os.environ.get(
+                REQUIRE_SIGNATURE_ENV, ""
+            ).strip().lower() in ("1", "true", "yes", "on")
             verify_kr_path = verification_keyring or os.environ.get(VERIFICATION_KEYRING_ENV)
 
             signature_b64 = manifest.get("signature")
@@ -408,16 +410,16 @@ def verify_archive_before_extract(
 
 def load_signing_keyring(path: str, *, key_id: Optional[str] = None) -> tuple[str, Ed25519PrivateKey]:
     """Load Ed25519 private signing key from keyring.
-    
+
     Keyring format: {"current": "sig-v1", "keys": {"sig-v1": {"private": "<base64>", "public": "<base64>"}}}
-    
+
     Args:
         path: Path to the signing keyring file
         key_id: Optional specific key ID to load (defaults to "current" in keyring)
-    
+
     Returns:
         Tuple of (key_id, Ed25519PrivateKey)
-    
+
     Raises:
         BackupKeyUnreadableError: If keyring cannot be read or parsed
         BackupKeyMissingError: If specified key_id not found
@@ -427,16 +429,16 @@ def load_signing_keyring(path: str, *, key_id: Optional[str] = None) -> tuple[st
 
 def load_verification_keyring(path: str) -> dict[str, Ed25519PublicKey]:
     """Load Ed25519 public verification keys from keyring.
-    
+
     Keyring format: {"current": "sig-v1", "keys": {"sig-v1": {"private": "<base64>", "public": "<base64>"}}}
     Only the "public" field is used.
-    
+
     Args:
         path: Path to the verification keyring file
-    
+
     Returns:
         Dict mapping key_id to Ed25519PublicKey
-    
+
     Raises:
         BackupKeyUnreadableError: If keyring cannot be read or has no valid public keys
     """

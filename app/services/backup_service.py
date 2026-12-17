@@ -277,7 +277,9 @@ class BackupService:
         # Verify archive integrity and authenticity before extraction (IMPL-008/009)
         encryption_keyring = os.environ.get(backup_crypto.KEYRING_ENV)
         verification_keyring = os.environ.get(backup_crypto.VERIFICATION_KEYRING_ENV)
-        require_signature = os.environ.get(backup_crypto.REQUIRE_SIGNATURE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+        require_signature = os.environ.get(
+            backup_crypto.REQUIRE_SIGNATURE_ENV, ""
+        ).strip().lower() in ("1", "true", "yes", "on")
 
         backup_crypto.verify_archive_before_extract(
             archive_path,
