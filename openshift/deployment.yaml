@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: syspass-backend
+  labels:
+    app: syspass-backend
+    profile: ubi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: syspass-backend
+  template:
+    metadata:
+      labels:
+        app: syspass-backend
+    spec:
+      serviceAccountName: syspass-backend
+      # Restricted SCC compatible: non-root, no privilege escalation, all
+      # capabilities dropped, seccomp RuntimeDefault. The image accepts any
+      # runtime UID (runAsUser: RunAsAny) because declared writable paths are
+      # world-writable; runAsUser is pinned to 10001 here for the default.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: backend
+        image: syspass-backend:ubi
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          capabilities:
+            drop: ["ALL"]
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: syspass-secrets
+              key: database-url
+        - name: SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: syspass-secrets
+              key: secret-key
+        - name: ENCRYPTION_KEY
+          valueFrom:
+            secretKeyRef:
+              name: syspass-secrets
+              key: encryption-key
+        - name: SYSPASS_RUNTIME_CONFIG_JSON_PATH
+          value: "/app/data/runtime-config.json"
+        ports:
+        - containerPort: 8000
+          name: http
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 15
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health/ready
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: data
+          mountPath: /app/data
+        - name: backups
+          mountPath: /app/backups
+        - name: plugins
+          mountPath: /app/plugins
+        - name: tmp
+          mountPath: /tmp
+        - name: syspass-secrets
+          mountPath: /run/secrets
+          readOnly: true
+      # terminationGracePeriodSeconds bounds graceful shutdown. SIGTERM
+      # graceful drain (preStop hook) is tracked in ADR-0015 as not yet
+      # implemented; it is intentionally not added here.
+      terminationGracePeriodSeconds: 30
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: syspass-data
+      - name: backups
+        persistentVolumeClaim:
+          claimName: syspass-backups
+      - name: plugins
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
+      - name: syspass-secrets
+        secret:
+          secretName: syspass-secrets

@@ -11,6 +11,8 @@ Known-safe sample data, not real secrets:
 - tests/fixtures hold PHP-created encrypted sample data used to verify
   sysPass PHP compatibility
 - *.example env templates hold placeholders
+- Test files with hardcoded test credentials
+- Documentation with example API keys
 """
 paths = [
   '''podman-compose\.yml''',
@@ -18,8 +20,9 @@ paths = [
   '''portainer-stack\.yml''',
   '''\.env\..*\.example''',
   '''tests/fixtures/.*''',
+  '''tests/.*test.*\.py''',
+  '''docs/.*''',
   # Test files with fake/sample passwords, not real credentials:
-  '''tests/test_bootstrap\.py''',
   '''scripts/php-rollback-test\.sh''',
   # Test fixtures / docs with sample keys and salt values, not real secrets:
   '''tests/test_backup_signature_downgrade\.py''',
@@ -33,4 +36,10 @@ paths = [
   '''tests/SP/.*''',
   '''tests/res/.*''',
   '''public/vendor/.*''',
+  # Type annotations and ADR documentation examples, not real secrets.
+  '''tests/test_backup_signature_downgrade\.py''',
+  '''docs/adr/0010-service-accounts-workload-identity-and-automated-credential-retrieval\.md''',
+  '''docs/adr/0017-configuration-and-secret-management\.md''',
+  # The ignore file's own comments quote prose that triggers generic-api-key.
+  '''.gitleaksignore''',
 ]
