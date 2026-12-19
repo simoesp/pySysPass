@@ -28,14 +28,20 @@ def upgrade() -> None:
         sa.Column("timestamp", sa.DateTime(), nullable=False),
         sa.Column("event_type", sa.String(64), nullable=False),
         sa.Column("severity", sa.Enum("info", "warn", "error", name="audit_severity"), nullable=False),
-        sa.Column("actor_type", sa.Enum("user", "service", "admin", "unknown", name="audit_actor_type"), nullable=False),
+        sa.Column("actor_type", sa.Enum(
+            "user", "service", "admin", "unknown", name="audit_actor_type"
+        ), nullable=False),
         sa.Column("actor_id", mysql.INTEGER(unsigned=True), nullable=True),
         sa.Column("actor_username", sa.String(255), nullable=True),
         sa.Column("token_type", sa.Enum("jwt", "service", "api", "unknown", name="audit_token_type"), nullable=True),
-        sa.Column("resource_type", sa.Enum("account", "user", "group", "config", "token", name="audit_resource_type"), nullable=True),
+        sa.Column("resource_type", sa.Enum(
+            "account", "user", "group", "config", "token", name="audit_resource_type"
+        ), nullable=True),
         sa.Column("resource_id", mysql.INTEGER(unsigned=True), nullable=True),
         sa.Column("resource_name", sa.String(255), nullable=True),
-        sa.Column("operation_action", sa.Enum("read", "write", "delete", "export", "admin", name="audit_operation_action"), nullable=True),
+        sa.Column("operation_action", sa.Enum(
+            "read", "write", "delete", "export", "admin", name="audit_operation_action"
+        ), nullable=True),
         sa.Column("operation_scope", sa.Text(), nullable=True),  # JSON array
         sa.Column("operation_params", sa.Text(), nullable=True),  # JSON object
         sa.Column("result", sa.Enum("success", "denied", "error", name="audit_result"), nullable=False),

@@ -97,6 +97,7 @@ def test_production_accepts_empty_secret_key_previous(production_environment):
         _env_file=None, DEBUG=False, DATABASE_URL="sqlite://",
         SECRET_KEY="a" * 64, ENCRYPTION_KEY="b" * 64,
         SECRET_KEY_PREVIOUS="",
+        AUDIT_HMAC_KEY="d" * 64,
     )
     validate_production_settings(config)
 
@@ -107,6 +108,7 @@ def test_production_accepts_strong_secret_key_previous(production_environment):
         _env_file=None, DEBUG=False, DATABASE_URL="sqlite://",
         SECRET_KEY="a" * 64, ENCRYPTION_KEY="b" * 64,
         SECRET_KEY_PREVIOUS="c" * 64,
+        AUDIT_HMAC_KEY="d" * 64,
     )
     validate_production_settings(config)
 
