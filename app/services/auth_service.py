@@ -66,7 +66,7 @@ def _php_hash_key_input(key: str) -> bytes:
     the Python bcrypt module refuses longer input, so truncate the same way.
     """
     if len(key) > _PHP_HASH_MAX_KEY_LENGTH:
-        key = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        key = hashlib.new("sha256", key.encode("utf-8")).hexdigest()
     return key.encode("utf-8")[:72]
 
 

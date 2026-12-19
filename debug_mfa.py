@@ -48,11 +48,11 @@ store.enable(user.id, ['1111122222'])
 
 # Check if enabled
 print(f'2FA enabled: {store.is_enabled(user.id)}')
-print(f'Secret: {store.get_secret(user.id)}')
+print(f'Secret: {"set" if store.get_secret(user.id) else "none"}')
 
 # Now try with derived master_pass
 store2 = TwoFactorStore(db, get_encryption_service(), master_pass=master_pass)
 print(f'2FA enabled (derived): {store2.is_enabled(user.id)}')
-print(f'Secret (derived): {store2.get_secret(user.id)}')
+print(f'Secret (derived): {"set" if store2.get_secret(user.id) else "none"}')
 
 db.close()

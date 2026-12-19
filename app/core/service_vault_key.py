@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import threading
@@ -151,7 +152,7 @@ class MasterKeyProvider:
                 "user_id": user.id,
                 "username": getattr(user, "username", None),
                 "ts": time.time(),
-                "fp": hashlib.sha256(f"svp|{user.id}|{master}".encode()).hexdigest()[:16],
+                "fp": hmac.new(b"svp-fingerprint", f"svp|{user.id}|{master}".encode(), hashlib.sha256).hexdigest()[:16],
                 "blob": sealed.hex(),
             }
         }
@@ -231,7 +232,9 @@ class MasterKeyProvider:
         # The fingerprint must still match the sealed material, and the
         # material must verify against the current master hash: a login from
         # before a rotation (or a forged file) fails closed.
-        fp = hashlib.sha256(f"svp|{latest.get('user_id')}|{master}".encode()).hexdigest()[:16]
+        fp = hmac.new(
+            b"svp-fingerprint", f"svp|{latest.get('user_id')}|{master}".encode(), hashlib.sha256
+        ).hexdigest()[:16]
         if not latest.get("fp") or latest["fp"] != fp:
             return None
         if not _matches_master_hash(db, master):
