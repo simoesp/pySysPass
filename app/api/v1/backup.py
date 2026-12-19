@@ -97,6 +97,7 @@ def create_backup(
         # Distinguish a missing/unreadable key (operational config error) from
         # other failures so callers get a clear signal to fix the deployment.
         from app.core.backup_crypto import BackupKeyMissingError, BackupKeyUnreadableError
+
         cause = exc.__cause__ or exc
         if isinstance(cause, (BackupKeyMissingError, BackupKeyUnreadableError)):
             raise HTTPException(
