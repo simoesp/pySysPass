@@ -70,7 +70,7 @@ PY
     salt=$(docker exec interop-php sh -c \
       'sed -n "s:.*<passwordSalt>\(.*\)</passwordSalt>.*:\1:p" /var/www/html/sysPass/app/config/config.xml')
     docker run -d --name interop-py --network "$NET" -p 127.0.0.1:18401:8000 \
-      -e DATABASE_URL=mysql+pymysql://root:***@interop-db:3306/syspass -e DEBUG=false \
+      -e DATABASE_URL=mysql+pymysql://root:root@interop-db:3306/syspass -e DEBUG=false \
       -e SECRET_KEY="$(openssl rand -hex 24)" -e ENCRYPTION_KEY="$(openssl rand -hex 24)" \
       -e SYSPASS_PASSWORD_SALT="$salt" -e AUTO_INIT_DB_ON_STARTUP=false -e TRUSTED_PROXY_HOSTS='[]' \
       -e AUDIT_HMAC_KEY=ci-test-audit-hmac-key-for-stack-scripts \

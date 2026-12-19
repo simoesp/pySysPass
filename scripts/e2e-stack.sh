@@ -26,7 +26,7 @@ case "${1:-}" in
     # and the schema is already in place when the app starts, so
     # bootstrap_database_on_startup() is a no-op and never trips the guard.
     docker run --rm --network "$NET" \
-      -e DATABASE_URL=mysql+pymysql://syspass:***@e2e-db:3306/syspass \
+      -e DATABASE_URL=mysql+pymysql://syspass:syspass@e2e-db:3306/syspass \
       -e SQLALCHEMY_SCHEMA_GUARD=false \
       "$BACKEND_IMAGE" python init_db.py
     # nginx proxies to the host name "backend".
