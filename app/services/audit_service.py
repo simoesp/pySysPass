@@ -580,7 +580,11 @@ class AuditService:
 
         return _verify_signature(event_data, event.signature or "")
 
-    def verify_all_events(self, from_timestamp: Optional[datetime] = None, to_timestamp: Optional[datetime] = None) -> tuple[int, int]:
+    def verify_all_events(
+        self,
+        from_timestamp: Optional[datetime] = None,
+        to_timestamp: Optional[datetime] = None,
+    ) -> tuple[int, int]:
         """Verify integrity of all events in a time range.
 
         Returns: (verified_count, failed_count)

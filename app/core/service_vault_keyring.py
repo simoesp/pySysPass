@@ -235,7 +235,7 @@ def current_master_key(keyring_path: Optional[str] = None) -> tuple[str, bytes]:
             _keyring_cache = old_cache
     try:
         return _current_master_key_impl()
-    except ServiceVaultKeyMissing:
+    except ServiceVaultKeyMissingError:
         if keyring_configured():
             raise
         raw = os.environ.get("SERVICE_VAULT_KEY")
@@ -483,7 +483,7 @@ def get_service_dek(
         candidates: list = []
         try:
             recorded = master_key_for_id(wrapped_with_key_id, keyring_path)
-        except (ServiceVaultKeyMissing, ServiceVaultKeyUnreadable):
+        except (ServiceVaultKeyMissingError, ServiceVaultKeyUnreadableError):
             recorded = None
         if recorded is not None and recorded == master_key_override:
             candidates.append(("override", master_key_override))
@@ -694,7 +694,7 @@ def cli_status() -> int:
             "service_deks_count": len(data.get("service_deks", {})),
         }))
         return 0
-    except ServiceVaultKeyUnreadable as exc:
+    except ServiceVaultKeyUnreadableError as exc:
         print(json.dumps({
             "keyring": str(path),
             "usable": False,
@@ -709,7 +709,7 @@ def cli_init(args) -> int:
         result = init_keyring(args.key_id, args.keyring_path)
         print(json.dumps(result))
         return 0
-    except ServiceVaultKeyUnreadable as exc:
+    except ServiceVaultKeyUnreadableError as exc:
         print(json.dumps({"initialized": False, "error": str(exc)}), file=sys.stderr)
         return 1
 
@@ -720,7 +720,7 @@ def cli_rotate(args) -> int:
         result = rotate_master_key(args.key_id, args.keyring_path)
         print(json.dumps(result))
         return 0
-    except ServiceVaultKeyUnreadable as exc:
+    except ServiceVaultKeyUnreadableError as exc:
         print(json.dumps({"rotated": False, "error": str(exc)}), file=sys.stderr)
         return 1
 
