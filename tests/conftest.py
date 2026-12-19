@@ -83,9 +83,9 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 #    the patched clock authoritative for both so lifetime/inactivity assertions
 #    drive the real validation logic.
 
-import os as _os
-import pytest as _pytest
-import time as _time_module
+import os as _os  # noqa: E402
+import pytest as _pytest  # noqa: E402
+import time as _time_module  # noqa: E402
 
 # Capture original time.time at module load (before any test monkeypatches)
 _ORIGINAL_TIME = _time_module.time
@@ -223,7 +223,8 @@ def _svc_clock_bridge(monkeypatch):
             finally:
                 time_module.time = original_time_fn
             # Create a new lambda that uses the captured offset
-            fixed_lambda = lambda: original_time_fn() + offset
+            def fixed_lambda():
+                return original_time_fn() + offset
             return original_setattr(*new_args, fixed_lambda, **kwargs)
         return original_setattr(*args, **kwargs)
 

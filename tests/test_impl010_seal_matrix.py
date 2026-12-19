@@ -17,31 +17,31 @@ def _payload(sid):
 
 
 def test_seal_matrix(tmp_path):
-    import app.core.service_vault_key as KV
-    import app.core.service_vault_keyring as KR
-    import app.core.service_vault_crypto as C
+    import app.core.service_vault_key as kv
+    import app.core.service_vault_keyring as kr
+    import app.core.service_vault_crypto as c
 
-    KV.seal_master_artifact("test-master-password-123")
-    print("PATH", KR._keyring_path())
-    print("ACTIVE", C._keyring_active())
+    kv.seal_master_artifact("test-master-password-123")
+    print("PATH", kr._keyring_path())
+    print("ACTIVE", c._keyring_active())
     results = []
     # 1: flat seal (key=literal)
     sid = "m-flat"
-    blob = C.encrypt_service_vault_context(_payload(sid), sid,
+    blob = c.encrypt_service_vault_context(_payload(sid), sid,
                                            key="test-service-vault-key-32bytes-long!!")
     for label, k in (("literal", "test-service-vault-key-32bytes-long!!"), ("none", None)):
         try:
-            C.decrypt_service_vault_context(blob, "service_vault_key_v1", k)
+            c.decrypt_service_vault_context(blob, "service_vault_key_v1", k)
             results.append(f"M1 flat open-{label}: OK")
         except Exception as e:
             results.append(f"M1 flat open-{label}: {type(e).__name__}")
     # 2: DEK seal (key=None, keyring active)
     sid2 = "m-dek"
-    KR.provision_service_dek(sid2)
-    blob2 = C.encrypt_service_vault_context(_payload(sid2), sid2, key=None)
+    kr.provision_service_dek(sid2)
+    blob2 = c.encrypt_service_vault_context(_payload(sid2), sid2, key=None)
     for label, k in (("literal", "test-service-vault-key-32bytes-long!!"), ("none", None)):
         try:
-            C.decrypt_service_vault_context(blob2, "service_vault_key_v1", k)
+            c.decrypt_service_vault_context(blob2, "service_vault_key_v1", k)
             results.append(f"M2 dek open-{label}: OK")
         except Exception as e:
             results.append(f"M2 dek open-{label}: {type(e).__name__}")

@@ -156,7 +156,7 @@ def api_client(db_session):
 class TestSpoofingThreats:
     """T-SPA-01 through T-SPA-03: Spoofing threats."""
 
-    def test_T_SPA_01_user_account_spoofing_blocked_by_mfa(self, db_session, test_user, master_password, api_client):
+    def test_t_spa_01_user_account_spoofing_blocked_by_mfa(self, db_session, test_user, master_password, api_client):
         """
         T-SPA-01: External attacker with valid credentials attempts to spoof user account.
         Control: MFA enforcement. If MFA enrolled, credentials alone insufficient.
@@ -195,7 +195,9 @@ class TestSpoofingThreats:
         assert response.status_code == 200
         assert "access_token" in response.json()
 
-    def test_T_SPA_02_service_account_spoofing_blocked_by_token_hash(self, db_session, test_user, master_password, service_vault_key):
+    def test_t_spa_02_service_account_spoofing_blocked_by_token_hash(
+        self, db_session, test_user, master_password, service_vault_key
+    ):
         """
         T-SPA-02: Compromised service attempts to spoof another service account.
         Control: Service token hash verification (bcrypt).
@@ -223,7 +225,9 @@ class TestSpoofingThreats:
 
             assert service.verify_token("wrong-service-id", token) is False
 
-    def test_T_SPA_03_admin_identity_spoofing_blocked_by_token_validation(self, db_session, admin_user, master_password, api_client):
+    def test_t_spa_03_admin_identity_spoofing_blocked_by_token_validation(
+        self, db_session, admin_user, master_password, api_client
+    ):
         """
         T-SPA-03: Attacker with stolen admin token attempts to spoof admin identity.
         Control: Token validation + admin session management.
@@ -256,7 +260,7 @@ class TestSpoofingThreats:
 class TestTamperingThreats:
     """T-PDB-01 through T-PA-02: Tampering threats."""
 
-    def test_T_PDB_02_audit_logs_tampering_append_only(self, db_session, test_user):
+    def test_t_pdb_02_audit_logs_tampering_append_only(self, db_session, test_user):
         """
         T-PDB-02: DB admin attempts to tamper with audit logs.
         Control: Append-only audit log semantics + HMAC signatures.
@@ -290,7 +294,7 @@ class TestTamperingThreats:
         is_valid = audit_service.verify_event_integrity(event_id)
         assert is_valid is False
 
-    def test_T_PA_01_api_response_tampering_https_only(self, db_session, test_user, master_password):
+    def test_t_pa_01_api_response_tampering_https_only(self, db_session, test_user, master_password):
         """
         T-PA-01: External attacker attempts to tamper with API responses.
         Control: HTTPS enforcement, CORS, CSRF protection.
@@ -314,7 +318,7 @@ class TestTamperingThreats:
         )
         assert response.status_code in (200, 401, 403, 428)
 
-    def test_T_PA_02_client_side_code_tampering_csp_sri(self, db_session, test_user, master_password):
+    def test_t_pa_02_client_side_code_tampering_csp_sri(self, db_session, test_user, master_password):
         """
         T-PA-02: External attacker attempts client-side code injection.
         Control: Content Security Policy (CSP), Subresource Integrity (SRI).
@@ -342,7 +346,7 @@ class TestTamperingThreats:
 class TestDoSThreats:
     """T-IDS-01 through T-IDS-04: Denial of Service threats."""
 
-    def test_T_IDS_01_application_server_dos_rate_limiting(self, db_session, test_user, master_password):
+    def test_t_ids_01_application_server_dos_rate_limiting(self, db_session, test_user, master_password):
         """
         T-IDS-01: External attacker attempts DoS on application server.
         Control: Rate limiting, WAF.
@@ -369,7 +373,7 @@ class TestDoSThreats:
 
         assert all(code in (401, 429) for code in responses)
 
-    def test_T_IDS_03_session_storage_dos_session_limits(self, db_session, test_user, master_password):
+    def test_t_ids_03_session_storage_dos_session_limits(self, db_session, test_user, master_password):
         """
         T-IDS-03: External attacker attempts mass session invalidation.
         Control: Session limits, rate limiting.
@@ -391,7 +395,7 @@ class TestDoSThreats:
         document = service._read()
         assert len(document["revoked"]) == 15
 
-    def test_T_IDS_04_audit_storage_dos_log_rotation(self, db_session, test_user):
+    def test_t_ids_04_audit_storage_dos_log_rotation(self, db_session, test_user):
         """
         T-IDS-04: External attacker attempts to exhaust audit storage.
         Control: Log rotation, aggregation.
@@ -423,7 +427,7 @@ class TestDoSThreats:
 class TestRepudiationThreats:
     """T-REP-01 through T-REP-03: Repudiation threats."""
 
-    def test_T_REP_01_user_actions_repudiation_audit_logging(self, db_session, test_user, master_password, api_client):
+    def test_t_rep_01_user_actions_repudiation_audit_logging(self, db_session, test_user, master_password, api_client):
         """
         T-REP-01: Malicious user denies performing an action.
         Control: Audit logging captures user actions with integrity.
@@ -440,7 +444,7 @@ class TestRepudiationThreats:
         events = service.query(actor_id=test_user.id, limit=10)
         assert isinstance(events, list)
 
-    def test_T_REP_03_service_actions_repudiation_service_audit_log(self, db_session, test_user, master_password):
+    def test_t_rep_03_service_actions_repudiation_service_audit_log(self, db_session, test_user, master_password):
         """
         T-REP-03: Compromised service denies performing action.
         Control: Service audit log captures service actions.
@@ -471,7 +475,7 @@ class TestRepudiationThreats:
 class TestInformationDisclosureThreats:
     """T-IDI-01 through T-IDI-08: Information Disclosure threats."""
 
-    def test_T_IDI_02_master_password_disclosure_encrypted_storage(self, db_session, master_password):
+    def test_t_idi_02_master_password_disclosure_encrypted_storage(self, db_session, master_password):
         """
         T-IDI-02: Malicious admin with DB access attempts master password theft.
         Control: Master password encrypted with key derived from user password.
@@ -482,7 +486,9 @@ class TestInformationDisclosureThreats:
             assert config.value != master_password.encode()
             assert len(config.value) > 20
 
-    def test_T_IDI_03_user_credentials_disclosure_session_management(self, db_session, test_user, master_password, api_client):
+    def test_t_idi_03_user_credentials_disclosure_session_management(
+        self, db_session, test_user, master_password, api_client
+    ):
         """
         T-IDI-03: Malicious user with session attempts credential theft.
         Control: Session management - credentials not accessible via session.
@@ -501,9 +507,13 @@ class TestInformationDisclosureThreats:
         if response.status_code == 200:
             accounts = response.json()
             for account in accounts:
-                assert "password" not in account or account.get("password") is None or account.get("password") == "********"
+                assert (
+                    "password" not in account
+                    or account.get("password") is None
+                    or account.get("password") == "********"
+                )
 
-    def test_T_IDI_05_audit_logs_disclosure_access_control(self, db_session, test_user, master_password, api_client):
+    def test_t_idi_05_audit_logs_disclosure_access_control(self, db_session, test_user, master_password, api_client):
         """
         T-IDI-05: Unauthorized user attempts to access audit logs.
         Control: Role-based access control on audit endpoints.
@@ -529,7 +539,7 @@ class TestInformationDisclosureThreats:
 class TestElevationOfPrivilegeThreats:
     """T-EVP-01 through T-EVP-08: Elevation of Privilege threats."""
 
-    def test_T_EVP_01_user_to_admin_secure_coding(self, db_session, test_user, master_password, api_client):
+    def test_t_evp_01_user_to_admin_secure_coding(self, db_session, test_user, master_password, api_client):
         """
         T-EVP-01: Malicious user attempts to escalate to admin via vulnerability.
         Control: Admin separation, secure coding, input validation.
@@ -551,7 +561,7 @@ class TestElevationOfPrivilegeThreats:
         )
         assert response.status_code in (403, 422, 404)
 
-    def test_T_EVP_02_user_to_service_token_validation(self, db_session, test_user, master_password, service_vault_key):
+    def test_t_evp_02_user_to_service_token_validation(self, db_session, test_user, master_password, service_vault_key):
         """
         T-EVP-02: Malicious user attempts to impersonate service.
         Control: Service token validation.
@@ -572,7 +582,9 @@ class TestElevationOfPrivilegeThreats:
 
             assert sa_service.verify_token(result["service_id"], token) is True
 
-    def test_T_EVP_05_ldap_to_local_fallback_blocked(self, db_session, master_password, isolated_runtime_json, monkeypatch):
+    def test_t_evp_05_ldap_to_local_fallback_blocked(
+        self, db_session, master_password, isolated_runtime_json, monkeypatch
+    ):
         """
         T-EVP-05: External attacker exploits LDAP-to-local fallback bypass.
         Control: LDAP fail-safe - no local fallback on LDAP failure.
@@ -640,7 +652,7 @@ class TestElevationOfPrivilegeThreats:
         )
         assert response.status_code == 401
 
-    def test_T_EVP_06_mfa_bypass_mfa_enforcement(self, db_session, test_user, master_password, api_client):
+    def test_t_evp_06_mfa_bypass_mfa_enforcement(self, db_session, test_user, master_password, api_client):
         """
         T-EVP-06: Malicious user attempts MFA bypass.
         Control: MFA enforcement - cannot bypass MFA when enrolled.
@@ -664,11 +676,16 @@ class TestElevationOfPrivilegeThreats:
 
         response = client.post(
             "/api/v1/auth/login",
-            data={"username": "testuser", "password": "testpassword", "mpass": master_password, "otp": pyotp.TOTP(secret).now()},
+            data={
+                "username": "testuser", "password": "testpassword",
+                "mpass": master_password, "otp": pyotp.TOTP(secret).now(),
+            },
         )
         assert response.status_code == 200
 
-    def test_T_EVP_08_emergency_mode_abuse_controls(self, db_session, test_user, master_password, isolated_runtime_json, tmp_path, monkeypatch):
+    def test_t_evp_08_emergency_mode_abuse_controls(
+        self, db_session, test_user, master_password, isolated_runtime_json, tmp_path, monkeypatch
+    ):
         """
         T-EVP-08: Attacker attempts to abuse emergency authentication mode.
         Control: Emergency mode time-limited, MFA required, audit logged, auto-deactivation.
@@ -697,7 +714,7 @@ class TestElevationOfPrivilegeThreats:
 class TestPasswordManagerSpecificThreats:
     """T-PM-01 through T-PM-07: Password Manager specific threats."""
 
-    def test_T_PM_03_vault_unlock_context_lifetime(self, db_session, test_user, master_password, api_client):
+    def test_t_pm_03_vault_unlock_context_lifetime(self, db_session, test_user, master_password, api_client):
         """
         T-PM-03: Malicious user attempts to extend vault unlock beyond lifetime.
         Control: Vault context lifetime enforcement.
@@ -713,7 +730,7 @@ class TestPasswordManagerSpecificThreats:
         from app.services.session_service import SessionStore
         session_service = SessionStore()
 
-    def test_T_PM_04_offline_password_guessing_rate_limiting(self, db_session, test_user, master_password, api_client):
+    def test_t_pm_04_offline_password_guessing_rate_limiting(self, db_session, test_user, master_password, api_client):
         """
         T-PM-04: External attacker with DB access attempts offline brute force.
         Control: Rate limiting, account lockout.
@@ -733,7 +750,7 @@ class TestPasswordManagerSpecificThreats:
         )
         assert response.status_code in (200, 401, 429)
 
-    def test_T_PM_07_recovery_token_abuse_expiry_mfa(self, db_session, test_user, master_password, api_client):
+    def test_t_pm_07_recovery_token_abuse_expiry_mfa(self, db_session, test_user, master_password, api_client):
         """
         T-PM-07: Attacker with server access attempts recovery token abuse.
         Control: Token expiry, MFA enforcement on recovery.

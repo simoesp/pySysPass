@@ -49,7 +49,11 @@ class EncryptionService:
         # Try previous key if set
         if self._previous_master_key is not None:
             try:
-                prev_key_encoded = self._previous_master_key.encode() if isinstance(self._previous_master_key, str) else self._previous_master_key
+                prev_key_encoded = (
+                    self._previous_master_key.encode()
+                    if isinstance(self._previous_master_key, str)
+                    else self._previous_master_key
+                )
                 kdf = PBKDF2HMAC(
                     algorithm=hashes.SHA256(),
                     length=32,

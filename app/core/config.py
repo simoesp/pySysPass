@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     SCHEMA_MUTATION_LOCK_SECONDS: int = 600
     SQLALCHEMY_READ_ONLY: Any = None
     SECRET_KEY: str = _generated_secret()
+    SECRET_KEY_PREVIOUS: Optional[str] = None
     ENCRYPTION_KEY: str = _generated_secret()
     SECRET_KEY_PREVIOUS: str = ""
     SYSPASS_PASSWORD_SALT: str = ""

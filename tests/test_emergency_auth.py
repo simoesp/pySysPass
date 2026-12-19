@@ -626,7 +626,9 @@ class TestOfflineRecoveryPersonnel:
         emergency_mode["activate"]()
         user = _make_emergency_user(
             db_session, is_recovery=True,
-            recovery_token="rt-1", recovery_token_expires_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1),
+            recovery_token="rt-1",
+            recovery_token_expires_at=datetime.now(UTC).replace(tzinfo=None)
+            - timedelta(hours=1),
         )
         client = _make_client()
         response = _emergency(client, db_session, username=user.username,
