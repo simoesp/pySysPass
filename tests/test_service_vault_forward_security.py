@@ -44,6 +44,18 @@ def vault_user(db_session, monkeypatch):
     return user
 
 
+@pytest.fixture
+def keyring_vault(vault_user, db_session, monkeypatch, tmp_path):
+    """Activate the IMPL-014 key hierarchy (§13): per-service DEKs wrapped by
+    the keyring master key, so rotation structurally invalidates old ciphertext."""
+    keyring_path = tmp_path / "service_vault_keyring.json"
+    monkeypatch.setenv("SERVICE_VAULT_KEYRING_PATH", str(keyring_path))
+    from app.core.service_vault_keyring import init_keyring
+
+    init_keyring("v1", keyring_path=str(keyring_path))
+    yield keyring_path
+
+
 def _create(db_session):
     from app.services.service_account_service import ServiceAccountService
 
@@ -80,7 +92,7 @@ def test_master_password_cannot_reopen_the_context(vault_user, db_session):
         )
 
 
-def test_revoked_context_never_reveals_the_master_again(vault_user, db_session):
+def test_revoked_context_never_reveals_the_master_again(vault_user, db_session, keyring_vault):
     """After revocation the sealed master must be unrecoverable from the
     stored ciphertext — not merely hidden by a flag. Under the §13 key
     hierarchy this is structural: DEK deletion, plus the single-shot seal
@@ -112,20 +124,35 @@ def test_revoked_context_never_reveals_the_master_again(vault_user, db_session):
         )
 
 
-def test_context_service_internally_still_validates_after_revoke(vault_user, db_session):
+def test_context_service_internally_still_validates_after_revoke(vault_user, db_session, keyring_vault):
     """Public surface: after rotation the old context is revoked and a NEW
     context is provisioned on request (not decryptable externally)."""
+    from app.core.service_vault_crypto import (
+        ServiceVaultDecryptError,
+        decrypt_service_vault_context,
+    )
     from app.models.account import ServiceVaultContext
-    from app.services.service_vault_context_service import ServiceVaultContextService, ServiceVaultError
+    from app.services.service_vault_context_service import ServiceVaultContextService
 
     result = _create(db_session)
     vault = ServiceVaultContextService(db_session)
     first = vault.get_valid_context(result["service_id"])
+    old_context_id = first.context_id
     vault.rotate_master_password(owner_id=2)
-    # No login fingerprint remains after rotation -> re-provision fails closed.
-    with pytest.raises(ServiceVaultError):
-        vault.get_valid_context(result["service_id"])
+
+    # The next validated request re-provisions a context sealed against the new key.
+    new_context = vault.get_valid_context(result["service_id"])
+    assert new_context is not None
+    assert new_context.context_id != old_context_id
+    assert new_context.revoked is False
+    assert first.revoked is True
+
+    # Stale ciphertext is not decryptable externally after rotation.
+    with pytest.raises(ServiceVaultDecryptError):
+        decrypt_service_vault_context(
+            bytes(first.encrypted_context), {"aad": result["service_id"]}
+        )
     rows = db_session.query(ServiceVaultContext).filter_by(
         service_id=result["service_id"]).all()
-    assert all(r.revoked for r in rows)
-    assert first.revoked is True
+    assert len(rows) == 1
+    assert rows[0].revoked is False

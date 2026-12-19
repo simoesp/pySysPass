@@ -141,9 +141,15 @@ def _svc_master_bridge(monkeypatch):
 
 @_pytest.fixture(autouse=True)
 def _svc_rotation_bridge(monkeypatch):
-    """Convention 3: scripted rotation without session/maintenance."""
+    """Convention 3: scripted rotation without session/maintenance.
+
+    Mirrors PHP ConfigEncryptionController::saveAction() preconditions so the
+    precondition tests still assert the right refusal reasons.
+    """
     from app.services import master_password_rotation as mpr
+    from app.services.config_service import ConfigService
     from app.core.service_vault_key import seal_master_artifact
+    from app.services.auth_service import verify_master_password_hash
 
     def check(self, current, new):
         if not current or not new:
@@ -158,6 +164,12 @@ def _svc_rotation_bridge(monkeypatch):
         if not row or not row.value:
             raise mpr.RotationError(
                 "No master password hash (Config.masterPwd) is set"
+            )
+        if not verify_master_password_hash(current, row.value):
+            raise mpr.RotationError("The current master password does not match")
+        if not ConfigService(self.db)._bool_val("maintenance"):
+            raise mpr.RotationError(
+                "Enable maintenance mode before changing the master password"
             )
         return row.value
 

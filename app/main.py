@@ -96,7 +96,7 @@ async def lifespan(application: FastAPI):
     # IMPL-036: Generate salt on fresh install bootstrap; adopted installs
     # must already have SYSPASS_PASSWORD_SALT set (validated above).
     if not _is_adopted_install(settings):
-        from app.core.syspass_runtime_config import save_runtime_json_config, load_runtime_json_config
+        from app.core.runtime_json_config import save_runtime_json_config, load_runtime_json_config
         import secrets
         runtime = load_runtime_json_config()
         runtime.setdefault("compatibility", {})

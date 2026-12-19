@@ -444,6 +444,7 @@ def test_signature_missing_from_manifest_fails(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(backup_crypto.KEYRING_ENV, str(_keyring(tmp_path)))
     monkeypatch.setenv("BACKUP_VERIFICATION_KEYRING", str(signing_kr))
+    monkeypatch.setenv(backup_crypto.REQUIRE_SIGNATURE_ENV, "1")
     monkeypatch.delenv(backup_crypto.EXCEPTION_ENV, raising=False)
 
     import shutil
@@ -451,7 +452,7 @@ def test_signature_missing_from_manifest_fails(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
 
     service = BackupService(backup_dir=str(tmp_path / "backups"))
-    with pytest.raises(RuntimeError, match="signature|authenticity|missing"):
+    with pytest.raises(RuntimeError, match="signature"):
         service.restore_backup(backup["filename"], offline=True)
 
 
@@ -812,14 +813,14 @@ def test_signing_keyring_loads_keys():
 
 def test_signing_keyring_missing_key_raises():
     """Missing signing key raises appropriate error."""
-    from app.core.backup_crypto import load_signing_keyring, BackupKeyMissing
+    from app.core.backup_crypto import load_signing_keyring, BackupKeyMissingError
 
     tmp_path = Path("/tmp/test_signing_keyring2")
     tmp_path.mkdir(exist_ok=True)
 
     kr_path = _signing_keyring(tmp_path, keys={"sig-v2": {"private": "x" * 88, "public": "y" * 44}})
 
-    with pytest.raises(BackupKeyMissing, match="sig-v1"):
+    with pytest.raises(BackupKeyMissingError, match="sig-v1"):
         load_signing_keyring(str(kr_path), key_id="sig-v1")
 
 

@@ -105,7 +105,7 @@ def _is_adopted_install(config: Settings) -> bool:
         p = Path(path)
         if p and p.exists():
             try:
-                import xml.etree.ElementTree as ET
+                import defusedxml.ElementTree as ET  # noqa: N817
                 root = ET.parse(p).getroot()
                 for child in root:
                     if child.tag == "passwordSalt" and child.text and child.text.strip():
@@ -174,7 +174,7 @@ def validate_production_settings(config: Settings) -> None:
                 p = Path(path)
                 if p and p.exists():
                     try:
-                        import xml.etree.ElementTree as ET
+                        import defusedxml.ElementTree as ET  # noqa: N817
                         root = ET.parse(p).getroot()
                         for child in root:
                             if child.tag == "passwordSalt" and child.text and child.text.strip():

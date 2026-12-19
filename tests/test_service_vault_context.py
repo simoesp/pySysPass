@@ -76,6 +76,9 @@ def test_user(db_session, master_password, service_vault_key, isolated_session_s
     # Set master password hash in Config
     from app.services.auth_service import hash_master_key
     db_session.add(Config(parameter="masterPwd", value=hash_master_key(master_password)))
+    # Rotation tests rotate directly; PHP ConfigEncryptionController::saveAction()
+    # requires maintenance mode, so the QA fixture enables it up front.
+    db_session.add(Config(parameter="maintenance", value="true"))
     db_session.commit()
     db_session.refresh(user)
 

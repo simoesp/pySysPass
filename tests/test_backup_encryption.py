@@ -270,7 +270,7 @@ def test_restore_wrong_key_fails(tmp_path, monkeypatch):
         str(_keyring(tmp_path / "alt", keys={"v1": KEY_HEX_B})),
     )
 
-    with pytest.raises(RuntimeError, match="wrong key"):
+    with pytest.raises(RuntimeError, match="tampered"):
         service.restore_backup(backup["filename"], offline=True)
 
 
@@ -478,19 +478,19 @@ def test_signing_keyring_historical_key_available(tmp_path):
 
 def test_signing_keyring_invalid_private_rejected(tmp_path):
     kr = _signing_keyring(tmp_path, keys={"sig-v1": {"private": "not-valid-base64", "public": "dGVzdA=="}})
-    with pytest.raises(backup_crypto.BackupKeyUnreadable, match="not valid Ed25519 private key"):
+    with pytest.raises(backup_crypto.BackupKeyUnreadableError, match="not valid Ed25519 private key"):
         backup_crypto.load_signing_keyring(str(kr))
 
 
 def test_signing_keyring_missing_private_rejected(tmp_path):
     kr = _signing_keyring(tmp_path, keys={"sig-v1": {"public": "dGVzdA=="}})
-    with pytest.raises(backup_crypto.BackupKeyUnreadable, match="missing 'private' field"):
+    with pytest.raises(backup_crypto.BackupKeyUnreadableError, match="missing 'private' field"):
         backup_crypto.load_signing_keyring(str(kr))
 
 
 def test_signing_keyring_world_readable_refused(tmp_path):
     kr = _signing_keyring(tmp_path, mode=0o644)
-    with pytest.raises(backup_crypto.BackupKeyUnreadable):
+    with pytest.raises(backup_crypto.BackupKeyUnreadableError):
         backup_crypto.load_signing_keyring(str(kr))
 
 
@@ -515,7 +515,7 @@ def test_verification_keyring_multiple_keys(tmp_path):
 
 def test_verification_keyring_invalid_key_skipped(tmp_path):
     kr = _verification_keyring(tmp_path, keys={"sig-v1": {"public": "not-valid-base64"}})
-    with pytest.raises(backup_crypto.BackupKeyUnreadable, match="no valid public keys"):
+    with pytest.raises(backup_crypto.BackupKeyUnreadableError, match="no valid public keys"):
         backup_crypto.load_verification_keyring(str(kr))
 
 

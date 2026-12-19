@@ -52,6 +52,10 @@ def test_operator_bootstrap_provisions_with_operator_audit(vault_user, db_sessio
 
     monkeypatch.setattr(kv, "_artifact_path", lambda: tmp_path / "absent.enc")
     kv.master_key_provider.invalidate_all()
+    # The operator carries the master by hand: no stored per-user mPass copy,
+    # so resolution finds nothing and the event is operator-scoped.
+    vault_user.mPass = None
+    db_session.flush()
 
     from app.services.service_account_service import ServiceAccountService
 
@@ -91,7 +95,7 @@ def test_operator_bootstrap_revocation_is_audited(vault_user, db_session):
     from app.services.service_account_service import ServiceAccountService
     from app.services.service_vault_context_service import (
         ServiceVaultContextService,
-        ServiceVaultContextRevoked,
+        ServiceVaultContextRevokedError,
     )
 
     result = ServiceAccountService(db_session).create_service_account(
@@ -102,7 +106,7 @@ def test_operator_bootstrap_revocation_is_audited(vault_user, db_session):
     assert vault.get_valid_context(result["service_id"]) is not None
 
     assert vault.revoke_context(result["service_id"], reason="key_compromise")
-    with pytest.raises(ServiceVaultContextRevoked):
+    with pytest.raises(ServiceVaultContextRevokedError):
         vault.get_valid_context(result["service_id"])
 
     from app.models.audit import AuditEvent, AuditEventType
