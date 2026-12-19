@@ -106,7 +106,7 @@ def test_account_service_emits_plugin_hook(db_session, tmp_path, monkeypatch):
     db_session.add(client)
 
     user = User(
-        id=1,
+        id=2,
         name="Plugin Tester",
         username="plugin-tester",
         email="plugin@test.local",

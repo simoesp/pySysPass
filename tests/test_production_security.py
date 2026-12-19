@@ -37,7 +37,8 @@ def test_forwarded_addresses_only_apply_to_trusted_peer(peer, expected):
 
 @pytest.fixture
 def production_environment(monkeypatch):
-    for key in ("DATABASE_URL", "SECRET_KEY", "ENCRYPTION_KEY", "DEBUG", "TRUSTED_PROXY_HOSTS"):
+    for key in ("DATABASE_URL", "SECRET_KEY", "ENCRYPTION_KEY", "DEBUG", "TRUSTED_PROXY_HOSTS",
+                "SERVICE_VAULT_KEY", "SYSPASS_PASSWORD_SALT"):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -60,8 +61,10 @@ def test_production_rejects_empty_short_and_example_keys(production_environment,
 def test_production_accepts_effective_dotenv_secrets(production_environment, tmp_path):
     env = tmp_path / ".env"
     env.write_text("DEBUG=false\nDATABASE_URL=sqlite://\nSECRET_KEY=" + "a" * 64
-                   + "\nENCRYPTION_KEY=" + "b" * 64 + "\n")
-    validate_production_settings(Settings(_env_file=env))
+                   + "\nENCRYPTION_KEY=" + "b" * 64 + "\nSYSPASS_PASSWORD_SALT=salt-value\n"
+                   + "SERVICE_VAULT_KEY=" + "c" * 64 + "\n"
+                   + "AUDIT_HMAC_KEY=" + "d" * 64 + "\n")
+    validate_production_settings(Settings(_env_file=str(env)))
 
 
 def test_production_rejects_missing_database_and_wildcard_proxy(production_environment):
@@ -94,6 +97,7 @@ def test_production_accepts_empty_secret_key_previous(production_environment):
         _env_file=None, DEBUG=False, DATABASE_URL="sqlite://",
         SECRET_KEY="a" * 64, ENCRYPTION_KEY="b" * 64,
         SECRET_KEY_PREVIOUS="",
+        AUDIT_HMAC_KEY="d" * 64,
     )
     validate_production_settings(config)
 
@@ -104,6 +108,7 @@ def test_production_accepts_strong_secret_key_previous(production_environment):
         _env_file=None, DEBUG=False, DATABASE_URL="sqlite://",
         SECRET_KEY="a" * 64, ENCRYPTION_KEY="b" * 64,
         SECRET_KEY_PREVIOUS="c" * 64,
+        AUDIT_HMAC_KEY="d" * 64,
     )
     validate_production_settings(config)
 

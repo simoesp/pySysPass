@@ -1,3 +1,7 @@
+import contextlib
+import os
+import threading
+
 from sqlalchemy import create_engine
 from sqlalchemy import event
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
@@ -82,19 +86,119 @@ def _schema_guard_enabled() -> bool:
     return bool(settings.SQLALCHEMY_SCHEMA_GUARD)
 
 
+_schema_ddl_local = threading.local()
+
+
+@contextlib.contextmanager
+def schema_ddl_authorization(connection=None):
+    """Authorize schema DDL issued by an initialization path (bootstrap, Alembic).
+
+    The guard (``prevent_schema_mutations`` below) honours this claim only
+    for the *exact connection pool entry* passed in, for as long as the
+    context is open on the claiming thread.  Runtime sessions use different
+    connections and keep failing closed on DDL; the ``SQLALCHEMY_SCHEMA_GUARD``
+    setting is never toggled and the engine listener is never removed, so
+    nothing outside the authorized executor can inherit the bypass.  The
+    claim is re-checked on every statement (not latched), restored on exit
+    even on failure, and nests.  *connection* may be an
+    ``sqlalchemy.Connection`` or a raw DBAPI connection (the legacy test
+    entry point of ``execute_schema_statements``); the guard resolves the
+    pool entry on both sides so the two forms never confuse each other.
+    """
+    key = _guard_connection_key(connection)
+    stack = getattr(_schema_ddl_local, "stack", None)
+    if stack is None:
+        stack = _schema_ddl_local.stack = []
+    stack.append(key)
+    try:
+        yield
+    finally:
+        stack.pop()
+        if not stack:
+            _schema_ddl_local.stack = []
+
+
+def _guard_connection_key(connection):
+    """Identity of *connection* stable across SQLAlchemy/DBAPI views.
+
+    SQLAlchemy fires the event with its ``Connection`` for ORM text/
+    ``exec_driver_sql`` paths and with the raw DBAPI connection (the
+    ``Connection`` proxy's ``connection`` attribute) for
+    ``engine.raw_connection()`` users; both must map to the same claim key
+    for the same underlying pool entry.
+    """
+    if connection is None:
+        return None
+    try:
+        from sqlalchemy.engine import Connection as _SAConnection
+
+        if isinstance(connection, _SAConnection):
+            inner = connection.connection
+            if inner is not None:
+                return inner
+    except Exception:
+        pass
+    return connection
+
+
+def _schema_ddl_permitted(conn) -> bool:
+    """Whether *conn* is currently running under a schema-DDL authorization."""
+    stack = getattr(_schema_ddl_local, "stack", None)
+    if not stack:
+        return False
+    claimed = [_guard_connection_key(entry) for entry in stack]
+    return _guard_connection_key(conn) in claimed and _guard_connection_key(conn) is not None
+
+
+def prevent_schema_mutations(conn, cursor, statement, parameters, context, executemany):
+    """Block PHP-owned schema changes attempted through a SQLAlchemy connection."""
+    if not _schema_guard_enabled():
+        return
+
+    if _schema_ddl_permitted(conn):
+        return
+
+    if SCHEMA_STATEMENT_RE.match(statement):
+        raise SchemaMutationError(
+            "SQLAlchemy schema-guard mode is enabled; refusing database schema change."
+        )
+
+
 if engine is not None:
-    @event.listens_for(engine, "before_cursor_execute")
-    def prevent_schema_mutations(conn, cursor, statement, parameters, context, executemany):
-        if not _schema_guard_enabled():
-            return
+    event.listen(engine, "before_cursor_execute", prevent_schema_mutations)
 
-        if SCHEMA_STATEMENT_RE.match(statement):
-            raise SchemaMutationError(
-                "SQLAlchemy schema-guard mode is enabled; refusing database schema change."
-            )
+# ``settings`` is a singleton built at import time.  A test harness (or an
+# operator reloading configuration) can set DATABASE_URL after that point, so
+# keep a lazily created engine for the guard and resolve it when a session is
+# constructed.  Bootstrap and Alembic still bypass the guard via their own
+# connections; this only makes the Python runtime path bind reliably.
+_guard_engine = engine
 
 
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, class_=GuardedSession)
+def _resolve_guard_engine():
+    global _guard_engine
+    if _guard_engine is None:
+        # settings may predate a DATABASE_URL set later in os.environ (pytest
+        # imports the app during collection, before test modules set the var).
+        database_url = settings.DATABASE_URL or os.environ.get("DATABASE_URL")
+        if not database_url:
+            return None
+        _guard_engine = create_engine(database_url, pool_pre_ping=True)
+        event.listen(_guard_engine, "before_cursor_execute", prevent_schema_mutations)
+    return _guard_engine
+
+
+class _GuardedSessionMaker(sessionmaker):
+    """Bind each new session to the resolved guard engine, not a stale None bind."""
+
+    def __call__(self, **local_kw):
+        kw = dict(self.kw)
+        kw["bind"] = _resolve_guard_engine()
+        kw.update(local_kw)
+        return self.class_(**kw)
+
+
+SessionLocal = _GuardedSessionMaker(autocommit=False, autoflush=False, bind=engine, class_=GuardedSession)
 
 Base = declarative_base()
 

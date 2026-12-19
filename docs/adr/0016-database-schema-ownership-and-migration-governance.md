@@ -284,6 +284,8 @@ Backup must be verified as restorable before relying on it for migration recover
 | `service_accounts` | 005 | Python | PHP ignores | Create/Drop safe |
 | `service_auth_tokens` | 005 | Python | PHP ignores | Create/Drop safe |
 | `service_vault_contexts` | 005 | Python | PHP ignores | Create/Drop safe |
+| `service_vault_keyring_state` | 006 | Python | PHP ignores | Create/Drop safe |
+| `service_vault_grants` | 007 | Python | PHP ignores; no FK from PHP | Create/Drop safe |
 
 All extension tables use singular English identifiers (glossary compliant) and `utf8mb4_unicode_ci` collation.
 

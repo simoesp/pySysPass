@@ -34,7 +34,10 @@ def _orm_tables():
     return {
         name: table
         for name, table in Base.metadata.tables.items()
-        if name not in ORM_VIEWS
+        # Python-extension tables (ADR-0016) are Alembic-owned and deliberately
+        # absent from schemas/dbstructure.sql; they are guarded by
+        # tests/compatibility/test_php_extension_table_registry.py instead.
+        if name not in ORM_VIEWS and not table.info.get("is_php_extension")
     }
 
 
