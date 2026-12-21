@@ -170,6 +170,8 @@ jobs:
       - run: scripts/php-interop-stack.sh up
         env:
           AUTHENTICATOR_DIR: /tmp/authenticator
+      - name: PHP rollback compatibility test (drop extensions)
+        run: scripts/php-rollback-test.sh
       - run: npm ci
         working-directory: e2e
       - run: npx playwright install --with-deps chromium

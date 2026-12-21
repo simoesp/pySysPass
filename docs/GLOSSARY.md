@@ -23,7 +23,7 @@ This glossary defines all approved domain concepts from ADR-0001 through ADR-001
 | Term | Definition | Source |
 |------|------------|--------|
 | **Cryptographic Bootstrap** | The process of provisioning initial cryptographic material (keys, nonces, AAD binding) for a service vault context. Includes authorization verification and secure material transfer. | ADR-0010 |
-| **Service Vault Key** | The root encryption key for service vault contexts: `SERVICE_VAULT_KEY` from environment/settings when no keyring is explicitly configured, otherwise the keyring's current master key (keyring additive and opt-in per ADR-0010 §17). Never stored in the database. | ADR-0010 §§3, 5, 17 |
+| **Service Vault Key** | The root encryption key for service vault contexts. It comes from exactly one authoritative source: `SERVICE_VAULT_KEY` (environment or settings) or the keyring's current master key, selected explicitly by `SERVICE_VAULT_KEY_SOURCE` whenever both are present. It is never generated implicitly and never stored in the database. | ADR-0010 §§3, 5, 17, 18.3 |
 | **Wrapped Key** | A data encryption key encrypted with a recipient's public key. Stored in backup manifest for restoration. | ADR-0013 |
 | **Data Encryption Key (DEK)** | A randomly generated key used to encrypt backup contents. Wrapped with the backup encryption key for storage. | ADR-0013 |
 | **Key Wrapping** | The process of encrypting a DEK with a master key for secure storage. Uses authenticated encryption. | ADR-0013 |
@@ -42,7 +42,7 @@ This glossary defines all approved domain concepts from ADR-0001 through ADR-001
 | Term | Definition | Source |
 |------|------------|--------|
 | **Service Vault Context** | Cryptographic authorization associated with an approved service authentication context. Bound to a service identity and authorized token, has explicit cryptographic authorization, bounded lifetime, independently revocable, respects account-level authorization, invalidated after master password rotation, never exposes global master password to integration. | ADR-0010 |
-| **Service Vault Key** | The root encryption key for service vault contexts: `SERVICE_VAULT_KEY` from environment/settings when no keyring is explicitly configured, otherwise the keyring's current master key (keyring additive and opt-in per ADR-0010 §17). Never stored in the database. | ADR-0010 §§3, 5, 17 |
+| **Service Vault Key** | The root encryption key for service vault contexts. It comes from exactly one authoritative source: `SERVICE_VAULT_KEY` (environment or settings) or the keyring's current master key, selected explicitly by `SERVICE_VAULT_KEY_SOURCE` whenever both are present. It is never generated implicitly and never stored in the database. | ADR-0010 §§3, 5, 17, 18.3 |
 | **Service Vault Context Lifetime** | The bounded authorization lifetime of a service vault context. Includes absolute expiration and inactivity timeout. | ADR-0010 |
 | **Service Vault Context Renewal** | Automatic creation of new vault context on valid request within lifetime bounds. Does not extend absolute lifetime. | ADR-0010 |
 
