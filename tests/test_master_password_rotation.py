@@ -25,6 +25,9 @@ NEW_MASTER = "Rotated-Master-秘密-2026"
 @pytest.fixture
 def php_vault(db_session, test_user, tmp_path, monkeypatch):
     """PHP-authored masterPwd and account ciphertext, plus history and a custom field."""
+    # The rotation bridge re-seals the master artifact after rotate(); the
+    # service vault master key must resolve for that (env fallback, 32 bytes).
+    monkeypatch.setenv("SERVICE_VAULT_KEY", "00" * 32)
     monkeypatch.setattr(
         "app.core.runtime_json_config.settings.SYSPASS_RUNTIME_CONFIG_JSON_PATH", str(tmp_path / "rt.json")
     )
