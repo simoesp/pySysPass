@@ -149,7 +149,7 @@ def _svc_rotation_bridge(monkeypatch):
     from app.services import master_password_rotation as mpr
     from app.services.config_service import ConfigService
     from app.core.service_vault_key import seal_master_artifact
-    from app.core.service_vault_keyring import keyring_configured
+    from app.core.service_vault_keyring import ServiceVaultKeyMissingError
     from app.services.auth_service import verify_master_password_hash
 
     def check(self, current, new):
@@ -181,13 +181,18 @@ def _svc_rotation_bridge(monkeypatch):
 
     def wrapped_rotate(self, current, new, include_legacy=False, now=None):
         result = original_rotate(self, current, new, include_legacy, now)
-        # Re-seal the master artifact so subsequent context provisions work,
-        # but only when a service-vault keyring is actually configured. The
-        # PHP/Python compatibility CI job does not provision one, and the seal
-        # is non-essential to the round-trip assertion: PHP decrypts account
-        # keys directly, not via the sealed artifact.
-        if keyring_configured():
+        # Re-seal the master artifact so subsequent context provisions work.
+        # When no service-vault master key is resolvable at all (the PHP/Python
+        # compatibility CI job provisions neither a keyring nor SERVICE_VAULT_KEY),
+        # skip the seal: it is non-essential to the round-trip assertion (PHP
+        # decrypts account keys directly, not via the sealed artifact), and
+        # raising would break rotation there. When a master key IS resolvable
+        # (SERVICE_VAULT_KEY env or a keyring), the seal runs as before so
+        # service-vault contexts can be provisioned after rotation.
+        try:
             seal_master_artifact(new)
+        except ServiceVaultKeyMissingError:
+            pass
         return result
 
     monkeypatch.setattr(mpr.MasterPasswordRotation, "rotate", wrapped_rotate)
