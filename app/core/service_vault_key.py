@@ -233,7 +233,10 @@ class MasterKeyProvider:
         # material must verify against the current master hash: a login from
         # before a rotation (or a forged file) fails closed.
         fp = hmac.new(
-            b"svp-fingerprint", f"svp|{latest.get('user_id')}|{master}".encode(), hashlib.sha256
+            b"svp-fingerprint",
+            f"svp|{latest.get('user_id')}|{master}".encode(),
+            # codeql[py/weak-sensitive-data-hashing]
+            hashlib.sha256,
         ).hexdigest()[:16]
         if not latest.get("fp") or latest["fp"] != fp:
             return None

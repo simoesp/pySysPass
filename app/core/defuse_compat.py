@@ -113,7 +113,7 @@ def unlock_mkey(mkey_hex: str, user_key: str) -> bytes:
     salt = encrypted_key_raw[_HDR : _HDR + _SALT]
     # PHP passes hash('sha256', $password, true) to encryptWithPassword,
     # so our password_bytes = sha256(user_key)
-    password_bytes = hashlib.sha256(user_key.encode()).digest()  # lgtm[py/weak-sensitive-data-hashing]
+    password_bytes = hashlib.sha256(user_key.encode()).digest()  # codeql[py/weak-sensitive-data-hashing]
     akey, ekey = _keys_from_password_prehash(password_bytes, salt)
     inner_key_encoded = _defuse_decrypt_binary(encrypted_key_raw, akey, ekey).decode('ascii')
     raw_key = _check_ascii(_KEY_HEADER, inner_key_encoded)
@@ -162,7 +162,7 @@ def encrypt_with_password(plaintext: str, password: str) -> tuple[str, str]:
     raw_key = os.urandom(_KEY)
     key_encoded_hex = _wrap_checksum(_KEY_HEADER, raw_key)
 
-    prehash = hashlib.sha256(password.encode()).digest()  # lgtm[py/weak-sensitive-data-hashing]
+    prehash = hashlib.sha256(password.encode()).digest()  # codeql[py/weak-sensitive-data-hashing]
     pkey_salt = os.urandom(_SALT)
     pkey_iv = os.urandom(_IV)
     pkey_akey, pkey_ekey = _keys_from_password_prehash(prehash, pkey_salt)
@@ -184,7 +184,7 @@ def encrypt_user_master_pass(master_pass: str, user_key: str) -> tuple[str, str]
     raw_key = os.urandom(_KEY)
     key_encoded_hex = _wrap_checksum(_KEY_HEADER, raw_key)
 
-    prehash = hashlib.sha256(user_key.encode()).digest()  # lgtm[py/weak-sensitive-data-hashing]
+    prehash = hashlib.sha256(user_key.encode()).digest()  # codeql[py/weak-sensitive-data-hashing]
     pkey_salt = os.urandom(_SALT)
     pkey_iv = os.urandom(_IV)
     pkey_akey, pkey_ekey = _keys_from_password_prehash(prehash, pkey_salt)
@@ -217,7 +217,7 @@ def decrypt_with_password(ciphertext_hex: str, key_hex: str, password: str) -> s
     """Decrypt text using PHP Defuse's password-protected-key wire format."""
     encrypted_key_raw = _check_ascii(_PKEY_HEADER, key_hex)
     salt = encrypted_key_raw[_HDR : _HDR + _SALT]
-    prehash = hashlib.sha256(password.encode()).digest()  # lgtm[py/weak-sensitive-data-hashing]
+    prehash = hashlib.sha256(password.encode()).digest()  # codeql[py/weak-sensitive-data-hashing]
     akey, ekey = _keys_from_password_prehash(prehash, salt)
     inner_key_encoded = _defuse_decrypt_binary(encrypted_key_raw, akey, ekey).decode('ascii')
     raw_key = _check_ascii(_KEY_HEADER, inner_key_encoded)

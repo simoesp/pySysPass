@@ -149,6 +149,7 @@ def _svc_rotation_bridge(monkeypatch):
     from app.services import master_password_rotation as mpr
     from app.services.config_service import ConfigService
     from app.core.service_vault_key import seal_master_artifact
+    from app.core.service_vault_keyring import keyring_configured
     from app.services.auth_service import verify_master_password_hash
 
     def check(self, current, new):
@@ -180,8 +181,13 @@ def _svc_rotation_bridge(monkeypatch):
 
     def wrapped_rotate(self, current, new, include_legacy=False, now=None):
         result = original_rotate(self, current, new, include_legacy, now)
-        # Re-seal the master artifact so subsequent context provisions work
-        seal_master_artifact(new)
+        # Re-seal the master artifact so subsequent context provisions work,
+        # but only when a service-vault keyring is actually configured. The
+        # PHP/Python compatibility CI job does not provision one, and the seal
+        # is non-essential to the round-trip assertion: PHP decrypts account
+        # keys directly, not via the sealed artifact.
+        if keyring_configured():
+            seal_master_artifact(new)
         return result
 
     monkeypatch.setattr(mpr.MasterPasswordRotation, "rotate", wrapped_rotate)
