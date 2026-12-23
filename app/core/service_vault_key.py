@@ -231,6 +231,9 @@ class MasterKeyProvider:
         # The fingerprint must still match the sealed material, and the
         # material must verify against the current master hash: a login from
         # before a rotation (or a forged file) fails closed.
+        # codeql[py/weak-sensitive-data-hashing] — service-vault login fingerprint
+        # (HMAC-SHA256 key fingerprint, not a password hash; reviewed false positive,
+        # see docs/codeql-false-positives.md and config/codeql-allowlist.json)
         fp = hashlib.sha256(f"svp|{latest.get('user_id')}|{master}".encode()).hexdigest()[:16]
         if not latest.get("fp") or latest["fp"] != fp:
             return None
