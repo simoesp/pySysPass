@@ -56,7 +56,7 @@ def canonical_type(preset_type: str) -> str:
 def preset_hash(preset_type: str, user_id, user_group_id, user_profile_id, priority) -> bytes:
     """ItemPresetData::getHash()."""
     key = f"{preset_type}{int(user_id or 0)}{int(user_group_id or 0)}{int(user_profile_id or 0)}{int(priority or 0)}"
-    return hashlib.sha1(key.encode("utf-8"), usedforsecurity=False).hexdigest().encode("ascii")
+    return hashlib.sha1(key.encode("utf-8"), usedforsecurity=False).hexdigest().encode("ascii")  # codeql[py/weak-sensitive-data-hashing]
 
 
 def _ids(value) -> list:

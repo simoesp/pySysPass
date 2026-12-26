@@ -671,7 +671,7 @@ class ExportService:
         digest = hashlib.sha1(hash_input.encode("utf-8"), usedforsecurity=False).hexdigest()
         signing_key = export_password or hashlib.sha1(
             get_password_salt().encode("utf-8"), usedforsecurity=False
-        ).hexdigest()  # lgtm[py/weak-sensitive-data-hashing]
+        ).hexdigest()  # codeql[py/weak-sensitive-data-hashing]
         signature = hmac.new(
             signing_key.encode("utf-8"), digest.encode("ascii"), hashlib.sha256
         ).hexdigest()

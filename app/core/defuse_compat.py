@@ -93,7 +93,7 @@ def _keys_from_password_prehash(prehash: bytes, salt: bytes):
     """
     # Byte-for-byte Defuse/PHP v2 KDF compatibility; PBKDF2 performs the
     # password hardening and SHA-256 here is only the mandated prehash.
-    prekey = hashlib.pbkdf2_hmac('sha256', hashlib.sha256(prehash).digest(),  # lgtm[py/weak-sensitive-data-hashing]
+    prekey = hashlib.pbkdf2_hmac('sha256', hashlib.sha256(prehash).digest(),  # codeql[py/weak-sensitive-data-hashing]
                                  salt, _PBKDF2_ITER, _KEY)
     return (
         _hkdf(prekey, _KEY, _AUTH_INFO, salt),
