@@ -141,7 +141,7 @@ def read_public_link_snapshot(data: bytes, link_hash: bytes, password_salt: str,
     key = vault.get(prefix + b'key')
     if not isinstance(ciphertext, bytes) or not isinstance(key, bytes):
         raise ValueError('PHP Vault ciphertext/key missing')
-    seed = hashlib.sha1(password_salt.encode('utf-8') + link_hash).hexdigest()  # nosec B324 -- PHP format
+    seed = hashlib.sha1(password_salt.encode('utf-8') + link_hash).hexdigest()  # nosec B324 -- PHP format  # codeql[py/weak-sensitive-data-hashing]
     plaintext = decrypt_with_password(ciphertext.decode('ascii'), key.decode('ascii'), seed)
     account = _object(plaintext.encode('utf-8'), ACCOUNT_CLASS)
 
@@ -238,7 +238,7 @@ def write_public_link_vault(snapshot: bytes, link_hash: bytes, password_salt: st
 
     if not password_salt:
         raise ValueError('PHP password salt is unavailable')
-    seed = hashlib.sha1(password_salt.encode('utf-8') + link_hash).hexdigest()  # nosec B324 -- PHP format
+    seed = hashlib.sha1(password_salt.encode('utf-8') + link_hash).hexdigest()  # nosec B324 -- PHP format  # codeql[py/weak-sensitive-data-hashing]
     ciphertext, key = encrypt_with_password(snapshot.decode('utf-8'), seed)
     private = b'\x00' + VAULT_CLASS + b'\x00'
     return _php_object(VAULT_CLASS, [

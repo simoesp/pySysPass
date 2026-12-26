@@ -47,6 +47,7 @@ def session_fingerprint(user) -> str:
     if isinstance(password, str):
         password = password.encode("utf-8")
     message = b"sfp-v1|" + str(user.id).encode() + b"|" + password
+    # codeql[py/weak-sensitive-data-hashing]: HMAC key fingerprint, not password hashing.
     return hmac.new(settings.SECRET_KEY.encode(), message, hashlib.sha256).hexdigest()
 
 

@@ -9,6 +9,7 @@ from app.schemas.client import ClientCreate, ClientUpdate
 def make_item_hash(name: str) -> bytes:
     # PHP sysPass persists this exact SHA-1 hex identifier in varbinary(40).
     # It is a lookup fingerprint, never a password or authenticity primitive.
+    # codeql[py/weak-sensitive-data-hashing]: PHP lookup fingerprint, not a password hash.
     return hashlib.sha1(name.encode("utf-8"), usedforsecurity=False).hexdigest().encode("ascii")
 
 
