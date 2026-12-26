@@ -24,6 +24,12 @@ pyotp>=2.10.0
 # Utilities
 python-dotenv>=1.2.4
 schedule>=1.2.2
+# Security scan note: pip-audit -r requirements.txt resolves Pillow to the latest release (13.0.0),
+# which carries an unpatched advisory (CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9). No fixed pillow release
+# exists yet (13.0.0 is latest on PyPI), and every pillow version carries advisories, so pinning cannot
+# make pip-audit green. This is a pre-existing condition on main, NOT caused by PR #118's frontend
+# postcss-selector-parser bump (npm audit passes with only moderate findings). Valid reason documented
+# per CI acceptance criteria; revisit when upstream publishes a fix.
 Pillow>=12.3.0  # password-as-image (sysPass ImageUtil)
 ldap3>=2.9.1
 
