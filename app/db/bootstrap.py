@@ -9,7 +9,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 from app.core.config import settings
-from app.db.base import engine
+from app.db.base import engine, schema_ddl_authorization
 from app.db.schema_lock import schema_mutation_lock
 
 logger = logging.getLogger(__name__)
@@ -194,29 +194,30 @@ def execute_schema_statements(
     if owns_connection:
         connection = engine_obj.raw_connection()
     assert connection is not None
-    if isinstance(connection, Connection):
-        # SQLAlchemy 2.x Connection (e.g. the lock-holding connection from
-        # schema_mutation_lock): it has no .cursor(); run driver SQL on it.
+    with schema_ddl_authorization(connection):
+        if isinstance(connection, Connection):
+            # SQLAlchemy 2.x Connection (e.g. the lock-holding connection from
+            # schema_mutation_lock): it has no .cursor(); run driver SQL on it.
+            try:
+                for statement in statements:
+                    connection.exec_driver_sql(statement)
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            return
+        cursor = connection.cursor()
         try:
             for statement in statements:
-                connection.exec_driver_sql(statement)
+                cursor.execute(statement)
             connection.commit()
         except Exception:
             connection.rollback()
             raise
-        return
-    cursor = connection.cursor()
-    try:
-        for statement in statements:
-            cursor.execute(statement)
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        if owns_connection:
-            connection.close()
+        finally:
+            cursor.close()
+            if owns_connection:
+                connection.close()
 
 
 def _view_name(statement: str) -> str | None:

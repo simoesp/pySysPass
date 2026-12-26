@@ -74,20 +74,41 @@ class MasterPasswordRotation:
         else:
             self.db.add(Config(parameter=parameter, value=value))
 
-    def check_preconditions(self, current: str, new: str) -> str:
-        """PHP ConfigEncryptionController::saveAction() checks. Returns the current hash."""
+    def _guard_missing_credentials(self, current: str, new: str) -> None:
+        """Guard: both current and new master passwords must be provided."""
         if not current or not new:
             raise RotationError("Both the current and the new master password are required")
+
+    def _guard_same_master(self, current: str, new: str) -> None:
+        """Guard: new master password must differ from the current one."""
         if current == new:
             raise RotationError("The new master password is the same as the current one")
+
+    def _guard_no_master_password(self) -> None:
+        """Guard: Config.masterPwd must be set."""
         row = self._config("masterPwd")
         if not row or not row.value:
             raise RotationError("No master password hash (Config.masterPwd) is set")
+
+    def _guard_wrong_master(self, current: str, row: Config) -> None:
+        """Guard: current master password must match the stored hash."""
+        from app.services.auth_service import verify_master_password_hash
         if not verify_master_password_hash(current, row.value):
             raise RotationError("The current master password does not match")
+
+    def _guard_maintenance_mode(self) -> None:
+        """Guard: maintenance mode must be enabled before master password rotation."""
         if not ConfigService(self.db)._bool_val("maintenance"):
-            # Same prerequisite as PHP; it also blocks pySysPass non-admin users.
             raise RotationError("Enable maintenance mode before changing the master password")
+
+    def check_preconditions(self, current: str, new: str) -> str:
+        """PHP ConfigEncryptionController::saveAction() checks. Returns the current hash."""
+        self._guard_missing_credentials(current, new)
+        self._guard_same_master(current, new)
+        row = self._config("masterPwd")
+        self._guard_no_master_password()
+        self._guard_wrong_master(current, row)
+        self._guard_maintenance_mode()
         return row.value
 
     def _candidates(self, current_hash: str):
@@ -129,7 +150,8 @@ class MasterPasswordRotation:
             self._decrypt(row.data, row.key, current, f"CustomFieldData {row.id}", plan, include_legacy)
         return plan
 
-    def rotate(self, current: str, new: str, include_legacy: bool = False, now: Optional[int] = None) -> RotationPlan:
+    def rotate(self, current: str, new: str, include_legacy: bool = False,
+              now: Optional[int] = None, owner_id: Optional[int] = None) -> RotationPlan:
         """Re-encrypt everything and switch the master hash in one transaction."""
         current_hash = self.check_preconditions(current, new)
         plan = self.plan(current, include_legacy)
@@ -168,6 +190,25 @@ class MasterPasswordRotation:
             self._set_config("lastupdatempass", str(int(now or time.time())))
             # A temporary master password unlocks the old master; retire it.
             TemporaryMasterPasswordService(self.db).expire_pending()
+            # ADR-0010 §5: a master rotation invalidates every service vault
+            # context (sealed against the old master). Service token
+            # identities are untouched. Fail-closed: any invalidation failure
+            # aborts the whole rotation (audit P0-1, 2026-11-29).
+            from app.services.service_vault_context_service import ServiceVaultContextService
+
+            ServiceVaultContextService(self.db).rotate_master_password(
+                old_master=current, new_master=new
+            )
+            # GOV-002B DECISION 5a: re-seal every active grant under the new
+            # master version, in the same transaction (addendum R1-R6).
+            # Fail-closed: any re-seal failure aborts the whole rotation.
+            from app.services.service_vault_grant_service import ServiceVaultGrantService
+
+            ServiceVaultGrantService(self.db).reseal_active_grants(
+                new_master_pass=new,
+                rotation_id=f"rot-{int(time.time())}",
+                resealed_by=owner_id,
+            )
             self.db.commit()
         except Exception:
             self.db.rollback()

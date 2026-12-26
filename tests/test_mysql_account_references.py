@@ -12,6 +12,7 @@ Never point this at a server holding real sysPass data.
 import json
 import os
 import secrets
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -59,6 +60,13 @@ def mysql_engine():
         engine = create_engine(server_url.set(database=database))
         try:
             assert bootstrap_database(engine) is True
+            db_url = engine.url.render_as_string(hide_password=False)
+            os.environ["DATABASE_URL"] = db_url
+            from app.core.config import settings
+            from alembic.command import upgrade as alembic_upgrade
+            from alembic.config import Config
+            settings.DATABASE_URL = db_url
+            alembic_upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
             yield engine
         finally:
             engine.dispose()

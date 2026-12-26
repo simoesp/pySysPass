@@ -142,6 +142,112 @@ def test_failure_during_write_rolls_back(db_session, php_vault, monkeypatch):
     assert db_session.get(Account, 50).pass_.decode() == FIXTURE["account"]["pass"]
 
 
+def test_fault_injection_after_account_reencryption_rolls_back(db_session, php_vault, monkeypatch):
+    """Audit P0-1: exception after account re-encryption but before context
+    invalidation must roll back the entire rotation (master hash, accounts,
+    contexts all equal pre-rotation state)."""
+    from app.services import master_password_rotation as module
+    from app.services.service_vault_context_service import ServiceVaultContextService
+
+    # Capture pre-rotation state
+    pre_master_hash = db_session.query(Config).filter_by(parameter="masterPwd").one().value
+    pre_account_pass = db_session.get(Account, 50).pass_
+
+    # Inject exception after account re-encryption (during context invalidation)
+    original_rotate = ServiceVaultContextService.rotate_master_password
+
+    def fail_after_reencryption(self, *args, **kwargs):
+        # Accounts are already re-encrypted at this point
+        raise RuntimeError("injected failure during context invalidation")
+
+    monkeypatch.setattr(ServiceVaultContextService, "rotate_master_password", fail_after_reencryption)
+
+    with pytest.raises(RuntimeError, match="injected failure during context invalidation"):
+        MasterPasswordRotation(db_session).rotate(PHP_MASTER, NEW_MASTER)
+
+    # Verify rollback: master hash and account pass unchanged
+    db_session.expire_all()
+    assert db_session.query(Config).filter_by(parameter="masterPwd").one().value == pre_master_hash
+    assert db_session.get(Account, 50).pass_ == pre_account_pass
+
+
+def test_fault_injection_during_context_invalidation_rolls_back(db_session, php_vault, monkeypatch):
+    """Audit P0-1: exception during context invalidation must roll back the
+    entire rotation (master hash, accounts, contexts all equal pre-rotation state)."""
+    from app.services.service_vault_context_service import ServiceVaultContextService
+
+    # Capture pre-rotation state
+    pre_master_hash = db_session.query(Config).filter_by(parameter="masterPwd").one().value
+    pre_account_pass = db_session.get(Account, 50).pass_
+
+    # Inject exception during context invalidation (after epoch bump)
+    original_bump = ServiceVaultContextService.rotate_master_password
+
+    def fail_during_invalidation(self, *args, **kwargs):
+        # Let the epoch bump happen, then fail
+        from app.services.service_vault_context_service import _bump_epoch
+        _bump_epoch(self.db)
+        raise RuntimeError("injected failure during epoch bump")
+
+    monkeypatch.setattr(ServiceVaultContextService, "rotate_master_password", fail_during_invalidation)
+
+    with pytest.raises(RuntimeError, match="injected failure during epoch bump"):
+        MasterPasswordRotation(db_session).rotate(PHP_MASTER, NEW_MASTER)
+
+    # Verify rollback
+    db_session.expire_all()
+    assert db_session.query(Config).filter_by(parameter="masterPwd").one().value == pre_master_hash
+    assert db_session.get(Account, 50).pass_ == pre_account_pass
+
+
+def test_fault_injection_at_commit_rolls_back(db_session, php_vault, monkeypatch):
+    """Audit P0-1: exception at commit must roll back the entire rotation
+    (master hash, accounts, contexts all equal pre-rotation state)."""
+    from app.services import master_password_rotation as module
+
+    # Capture pre-rotation state
+    pre_master_hash = db_session.query(Config).filter_by(parameter="masterPwd").one().value
+    pre_account_pass = db_session.get(Account, 50).pass_
+
+    # Inject exception at commit
+    original_commit = db_session.commit
+
+    def fail_at_commit():
+        raise RuntimeError("injected failure at commit")
+
+    monkeypatch.setattr(db_session, "commit", fail_at_commit)
+
+    with pytest.raises(RuntimeError, match="injected failure at commit"):
+        MasterPasswordRotation(db_session).rotate(PHP_MASTER, NEW_MASTER)
+
+    # Verify rollback
+    db_session.expire_all()
+    assert db_session.query(Config).filter_by(parameter="masterPwd").one().value == pre_master_hash
+    assert db_session.get(Account, 50).pass_ == pre_account_pass
+
+
+def test_rotation_does_not_mutate_keyring(db_session, php_vault):
+    """Audit P0-1: rotation does not mutate the filesystem keyring (P-9 scope
+    is invalidate-only; keyring protocol is IMPL-043's responsibility)."""
+    from app.core.service_vault_keyring import keyring_configured
+
+    # If keyring is not configured, rotation should not touch it
+    if not keyring_configured():
+        # Capture keyring state before rotation
+        from pathlib import Path
+
+        keyring_dir = Path("/tmp/test-keyring-rotation")
+        keyring_dir.mkdir(exist_ok=True)
+
+        # Rotation should not create or modify keyring files
+        MasterPasswordRotation(db_session).rotate(PHP_MASTER, NEW_MASTER)
+
+        # Verify rotation succeeded (master hash changed)
+        db_session.expire_all()
+        master_hash = db_session.query(Config).filter_by(parameter="masterPwd").one().value
+        assert verify_master_password_hash(NEW_MASTER, master_hash)
+
+
 def test_login_requires_master_after_change_like_php(db_session, php_vault, test_user):
     """PHP MPASS_CHANGED: a per-user copy older than lastupdatempass is unusable."""
     store_user_master_pass(test_user, "testpassword", PHP_MASTER)

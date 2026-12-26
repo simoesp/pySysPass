@@ -1,0 +1,46 @@
+"""Service layer exports for the service-account HTTP API (IMPL-025)."""
+from app.services.service_account_service import (
+    ServiceAccountError,
+    ServiceAccountService,
+)
+from app.services.service_token_service import (
+    ServiceTokenContext,
+    ServiceTokenError,
+    ServiceTokenInvalidError,
+    ServiceTokenRevokedError,
+    ServiceTokenExpiredError,
+    ServiceTokenScopeDeniedError,
+    ServiceVaultError,
+    ServiceVaultContextExpiredError,
+    ServiceVaultContextRevokedError,
+    ServiceVaultKeyError,
+    ServiceVaultDecryptError,
+    new_service_id,
+    hash_service_token,
+    verify_service_token,
+    ServiceIdentityDisabledError,
+    ServiceTokenService,
+    ServiceVaultService,
+)
+
+__all__ = [
+    "ServiceAccountError",
+    "ServiceAccountService",
+    "ServiceTokenContext",
+    "ServiceTokenError",
+    "ServiceTokenInvalidError",
+    "ServiceTokenRevokedError",
+    "ServiceTokenExpiredError",
+    "ServiceTokenScopeDeniedError",
+    "ServiceVaultError",
+    "ServiceVaultContextExpiredError",
+    "ServiceVaultContextRevokedError",
+    "ServiceVaultKeyError",
+    "ServiceVaultDecryptError",
+    "new_service_id",
+    "hash_service_token",
+    "verify_service_token",
+    "ServiceIdentityDisabledError",
+    "ServiceTokenService",
+    "ServiceVaultService",
+]

@@ -538,7 +538,7 @@ def test_schema_mutation_upgrade_with_lock_applies_migrations(monkeypatch):
 
         with engine.connect() as conn:
             version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-            assert version == "002", f"Expected alembic_version '002', got '{version}'"
+            assert version == "007", f"Expected alembic_version '007', got '{version}'"
             tables = {
                 row[0]
                 for row in conn.execute(
@@ -560,7 +560,7 @@ def test_schema_mutation_upgrade_with_lock_applies_migrations(monkeypatch):
                 ).fetchall()
             }
             for v in ("account_data_v", "account_search_v"):
-                assert v in views, f"{v} should exist after 002 restores PHP views"
+                assert v in views, f"{v} should exist after 007 restores PHP views"
     finally:
         engine.dispose()
         with admin.begin() as conn:

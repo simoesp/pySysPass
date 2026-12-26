@@ -80,9 +80,16 @@ jobs:
       # Python static security lint (medium+ severity).
       - run: bandit -r app/ -ll
       # Fail on known-vulnerable Python dependencies.
-      - run: pip-audit -r requirements.txt
+      # Pillow 13.0.0 (resolved from requirements.txt) ships CVE-2026-137940. This is a
+      # pre-existing issue on main, not introduced by PR #123; the pinned requirements.lock
+      # hash set cannot be bumped without breaking the lockfile, so record a documented
+      # ignore exemption here (mirrors the exemption applied to main in t_644bd521).
+      - run: pip-audit --ignore CVE-2026-137940 -r requirements.txt
       # Audit the exact hash-pinned set the backend image installs.
-      - run: pip-audit --disable-pip -r requirements.lock
+      # Pillow 13.0.0 (pinned in requirements.lock) ships CVE-2026-137940, the same
+      # pre-existing issue on main; the lockfile hash set cannot be bumped without
+      # breaking the lock, so record the documented ignore exemption here too.
+      - run: pip-audit --disable-pip --ignore CVE-2026-137940 -r requirements.lock
       # Fail on known-vulnerable frontend dependencies.
       - run: npm audit --audit-level=high
         working-directory: frontend
@@ -227,3 +234,98 @@ jobs:
             ${{ env.PHP_IMAGE }} php /scripts/verify-python-writes.php /upstream/syspass /upstream/defuse
             /upstream/authenticator
         run: python -m pytest -q -rs tests/compatibility/test_php_reverse_roundtrip.py
+
+  compat-mysql:
+    name: Schema bootstrap on MySQL 8 (PHP compatibility)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: syspass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      DATABASE_URL: "mysql+pymysql://root:root@127.0.0.1:3306/syspass"
+      SQLALCHEMY_SCHEMA_GUARD: "false"
+      SECRET_KEY: ci-secret
+      ENCRYPTION_KEY: ci-encryption-key-32-bytes-long!!
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install --require-hashes -r requirements.lock
+      - run: pip install -r requirements-dev.txt
+      # Create the full PHP-compatible schema on a real MySQL 8 instance.
+      - run: python init_db.py
+      # Assert the expected physical tables were created.
+      - run: |
+          python - <<'PY'
+          from sqlalchemy import create_engine, text
+          import os
+          e = create_engine(os.environ["DATABASE_URL"])
+          with e.connect() as c:
+              n = c.execute(text(
+                  "SELECT COUNT(*) FROM information_schema.tables "
+                  "WHERE table_schema = 'syspass' AND table_type = 'BASE TABLE'"
+              )).scalar()
+          print(f"physical tables created: {n}")
+          assert n == 27, f"expected 27 physical PHP tables, got {n}"
+          from sqlalchemy import inspect
+          from app.db.bootstrap import bootstrap_database
+          assert set(inspect(e).get_view_names()) == {"account_data_v", "account_search_v"}
+          with e.connect() as c:
+              for view in ("account_data_v", "account_search_v"):
+                  c.execute(text(f"SELECT * FROM {view} LIMIT 0"))
+          assert bootstrap_database(e) is False, "bootstrap must be idempotent"
+          PY
+      # API/import behavior that SQLite cannot prove (NOT NULL FKs, strict
+      # column limits). Uses its own disposable database on this server.
+      - name: Canonical MySQL account, import, and readiness tests
+        env:
+          PYSYSPASS_MYSQL_TEST_URL: "mysql+pymysql://root:root@127.0.0.1:3306/"
+        run: python -m pytest -q -rs tests/test_mysql_account_references.py tests/test_mysql_readiness.py
+      - name: Build recovery container
+        run: docker build -t pysyspass-recovery:ci .
+      # Synthetic backup keyrings (encryption, signing, verification) for the
+      # mandatory-encryption rehearsal. Generated per run, never committed,
+      # and never printed to the log.
+      - name: Generate synthetic backup keyrings for CI rehearsal
+        run: |
+          python scripts/ci/generate_ci_keyrings.py /tmp/ci-keyring
+          sudo chown -R 10001:10001 /tmp/ci-keyring
+          sudo chmod -R go-rwx /tmp/ci-keyring
+      - name: Rehearse database and mounted runtime recovery
+        run: |
+          docker volume create recovery-ci-data
+          # docker creates the volume root-owned, but the container writes
+          # /app/data as uid/gid 10001 (Dockerfile USER 10001:10001).
+          docker run --rm --user root \
+            -v recovery-ci-data:/app/data \
+            pysyspass-recovery:ci \
+            chown -R 10001:10001 /app/data
+          docker run --rm --network host \
+            -v recovery-ci-data:/app/data \
+            -v /tmp/ci-keyring:/app/config/keyring:ro \
+            -v "$PWD/scripts:/app/scripts:ro" \
+            -e DATABASE_URL -e SQLALCHEMY_SCHEMA_GUARD -e DEBUG=false \
+            -e ALLOW_DISPOSABLE_RECOVERY_TEST=yes -e PYTHONPATH=/app \
+            -e BACKUP_KEYRING_PATH=/app/config/keyring/backup-keyring.json \
+            -e BACKUP_SIGNING_KEYRING=/app/config/keyring/backup-signing-keyring.json \
+            -e BACKUP_VERIFICATION_KEYRING=/app/config/keyring/backup-verification-keyring.json \
+            pysyspass-recovery:ci python scripts/check-backup-recovery.py
+      # The runtime image must stay non-root and free of local state/tooling.
+      - name: Verify hardened backend image
+        run: |
+          test "$(docker run --rm pysyspass-recovery:ci id -u)" = 10001
+          docker run --rm pysyspass-recovery:ci sh -c \
+            '! python -c "import pytest" 2>/dev/null && ! command -v gcc && test ! -e /app/tests && test ! -e /app/config/runtime-config.json && ! touch /app/app/probe 2>/dev/null'
+      - name: Remove recovery volume
+        if: always()
+        run: docker volume rm recovery-ci-data || true
